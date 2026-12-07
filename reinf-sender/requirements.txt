@@ -1,0 +1,4 @@
+# reinf-sender: envio de eventos EFD-Reinf (Python 3.11+)
+lxml>=5.2.0
+cryptography>=43.0.0
+requests>=2.31.0
