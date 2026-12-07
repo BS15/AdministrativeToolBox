@@ -219,6 +219,11 @@ ROTAS_LEITURA = {"/api/estado", "/api/lotes"}
 
 
 # --------------------------------------------------------------- servidor
+def _igual(recebido: str, esperado: str) -> bool:
+    """Comparação em tempo constante; aceita qualquer texto vindo do cliente (sem erro 500)."""
+    return secrets.compare_digest(recebido.encode("utf-8", "surrogateescape"), esperado.encode())
+
+
 def criar_handler(estado: Estado):
     class Handler(http.server.BaseHTTPRequestHandler):
         server_version = "reinf-sender"
@@ -256,12 +261,12 @@ def criar_handler(estado: Estado):
         def _sessao_valida(self) -> bool:
             for parte in self.headers.get("Cookie", "").split(";"):
                 nome, _, valor = parte.strip().partition("=")
-                if nome == "reinf_sessao" and secrets.compare_digest(valor, estado.cookie):
+                if nome == "reinf_sessao" and _igual(valor, estado.cookie):
                     return True
             return False
 
         def _chave_api_valida(self) -> bool:
-            return secrets.compare_digest(self.headers.get("X-Reinf-Sender", ""), estado.chave_api)
+            return _igual(self.headers.get("X-Reinf-Sender", ""), estado.chave_api)
 
         # -------------------------------------------------------------- GET
         def do_GET(self):
@@ -270,7 +275,7 @@ def criar_handler(estado: Estado):
             url = urlsplit(self.path)
             if url.path == "/entrar":
                 token = parse_qs(url.query).get("t", [""])[0]
-                if not secrets.compare_digest(token, estado.token_entrada):
+                if not _igual(token, estado.token_entrada):
                     return self._responder(HTTPStatus.FORBIDDEN, "Link inválido.".encode(), "text/plain; charset=utf-8")
                 cookie = f"reinf_sessao={estado.cookie}; HttpOnly; SameSite=Strict; Path=/"
                 # A chave de API vai no fragmento: não é enviada ao servidor de novo nem a outras portas.

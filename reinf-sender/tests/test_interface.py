@@ -198,3 +198,7 @@ def test_zip_com_entrada_corrompida(servidor, certificado):
         servidor, "POST", "/api/validar", {"zip": base64.b64encode(bytes(dados)).decode(), "ambiente": 2}
     )
     assert resposta.status == 400 and "e.xml" in json.loads(corpo)["erro"]
+
+
+def test_chave_com_caracteres_estranhos_nao_quebra(servidor):
+    assert _req(servidor, "GET", "/api/estado", chave="ção")[0].status == 403
