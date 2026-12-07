@@ -1,6 +1,6 @@
 # reinf-sender: ficha de segurança para a TI
 
-Versão 1.1.0. Este documento descreve o que o `reinf-sender.exe` faz, com quem se comunica, o que grava e como foi construído, para avaliação e liberação pela equipe de TI.
+Versão 1.1.1. Este documento descreve o que o `reinf-sender.exe` faz, com quem se comunica, o que grava e como foi construído, para avaliação e liberação pela equipe de TI.
 
 ## Resumo
 
@@ -14,7 +14,7 @@ Versão 1.1.0. Este documento descreve o que o `reinf-sender.exe` faz, com quem 
 | Dados gravados | `%LOCALAPPDATA%\reinf-sender\reinf-registro.sqlite3` (XMLs enviados, protocolos, recibos). Nenhuma senha ou chave |
 | Certificado digital | ICP-Brasil A1 (.pfx) escolhido pelo usuário a cada sessão; fica só na memória do processo |
 | Código-fonte | Aberto neste repositório (`reinf-sender/`), Python 3.12 |
-| Build | GitHub Actions a partir do código do repositório, dependências fixadas por hash, SHA-256 publicado |
+| Build | GitHub Actions a partir do código do repositório, dependências do executável fixadas por hash, SHA-256 e atestação de proveniência (Sigstore) publicados |
 
 ## Comunicação de rede
 
@@ -27,10 +27,12 @@ Versão 1.1.0. Este documento descreve o que o `reinf-sender.exe` faz, com quem 
 
 O `.exe` abre uma página no navegador padrão, servida pelo próprio programa:
 
-- escuta somente em `127.0.0.1` (nunca em `0.0.0.0`); outros computadores não conseguem acessar;
+- escuta somente em `127.0.0.1` (nunca em `0.0.0.0`); outros computadores não conseguem acessar. Outros processos do **mesmo** computador (inclusive de outros usuários, num servidor de terminal) alcançam a porta, mas nada conseguem sem as duas credenciais abaixo;
+- a porta é aberta em modo exclusivo (`SO_EXCLUSIVEADDRUSE`), para que outro programa não se ligue a ela e intercepte o navegador;
 - o cabeçalho `Host` é conferido (bloqueia ataques de DNS rebinding);
-- entrada por link com token aleatório de 256 bits, mostrado só na janela do programa, trocado por cookie `HttpOnly; SameSite=Strict`; sem o cookie nada é servido;
-- toda ação exige POST com cabeçalho próprio e `Origin` igual ao endereço local, o que impede que outro site aberto no navegador acione a API;
+- entrada por link com token aleatório de 256 bits, mostrado na janela do programa e aberto no navegador padrão. O link entrega duas credenciais: um cookie `HttpOnly; SameSite=Strict` e uma chave de API (256 bits) que a página guarda no `sessionStorage` da aba. Sem o cookie nenhuma página é servida;
+- toda chamada à API (leitura ou ação) exige a chave de API no cabeçalho `X-Reinf-Sender`. Isso é necessário porque cookies não separam portas (RFC 6265, seção 8.5): um outro programa escutando em `127.0.0.1` numa outra porta poderia receber o cookie, mas não a chave, que fica isolada na origem exata desta interface;
+- toda ação exige POST com `Origin` igual ao endereço local, o que impede que outro site aberto no navegador acione a API;
 - `Content-Security-Policy` restritiva (nenhum script externo ou inline, nenhum frame), `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`;
 - textos vindos de arquivos ou da Receita são exibidos como texto, nunca interpretados como HTML;
 - tamanho máximo de requisição de 40 MB; arquivos estáticos servidos de uma lista fixa.
@@ -38,8 +40,8 @@ O `.exe` abre uma página no navegador padrão, servida pelo próprio programa:
 ## Certificado digital e senha
 
 - O usuário escolhe o `.pfx` e digita a senha a cada sessão. Nenhum dos dois é gravado em disco, em log ou no registro.
-- O certificado fica só na memória e é descartado ao clicar em "Esquecer certificado", após 30 minutos sem uso, ou ao fechar o programa.
-- O módulo TLS do Python só lê a chave de arquivo. Por isso a chave é gravada por alguns milissegundos na pasta temporária do usuário, **cifrada** com uma senha aleatória que existe só na memória, e apagada logo após a leitura. A chave nunca toca o disco em claro.
+- O certificado fica só na memória e é descartado ao clicar em "Esquecer certificado", após 30 minutos sem uso (conferido a cada 30 segundos, mesmo sem ninguém usar a interface), ou ao fechar o programa. "Descartar" significa soltar a referência: o Python não consegue zerar a memória, então cópias podem permanecer na RAM do processo até serem sobrescritas (ver Riscos residuais).
+- O módulo TLS do Python só lê a chave de arquivo. Por isso, a cada conexão, a chave é gravada por alguns milissegundos numa subpasta aleatória da pasta temporária do usuário (`%TEMP%`, protegida pelas permissões do próprio usuário), **cifrada** (PKCS#8 com senha aleatória de 256 bits que existe só na memória), e apagada logo após a leitura. A chave nunca toca o disco em claro.
 - Modo linha de comando: a senha é pedida no terminal sem eco, ou lida da variável `REINF_CERT_SENHA` se o usuário a definir.
 
 ## Arquivos e entradas
@@ -48,7 +50,8 @@ O `.exe` abre uma página no navegador padrão, servida pelo próprio programa:
 - ZIPs de entrada com limites de quantidade de arquivos, tamanho por arquivo e tamanho total descompactado (proteção contra "zip bomb").
 - Cada evento é validado contra os esquemas XSD oficiais da Receita, embutidos no programa, antes de qualquer envio.
 - O registro SQLite guarda os XMLs assinados e as respostas da Receita. Contém dados fiscais do órgão e de fornecedores (CNPJ, valores), não contém segredos. Inclua a pasta em backup e restrinja o acesso como qualquer documento fiscal.
-- Em tempo de execução, o `.exe` (PyInstaller, arquivo único) se descompacta em `%TEMP%\_MEIxxxxxx` e apaga essa pasta ao fechar.
+- O ZIP é lido só em memória; nada é extraído para o disco, então nomes de arquivo como `..\..\x.xml` não têm efeito. ZIPs corrompidos, com senha ou com compressão desconhecida são recusados com mensagem clara.
+- Em tempo de execução, o `.exe` (PyInstaller, arquivo único) se descompacta em `%TEMP%\_MEIxxxxxx` (bibliotecas do programa, nenhum dado ou segredo) e apaga essa pasta ao fechar normalmente. Se o processo for encerrado à força (Gerenciador de Tarefas, queda de energia), a pasta pode sobrar e pode ser apagada à mão.
 
 ## Proteções contra erro operacional
 
@@ -60,10 +63,12 @@ O `.exe` abre uma página no navegador padrão, servida pelo próprio programa:
 ## Cadeia de construção (supply chain)
 
 - O `.exe` é gerado pelo workflow `.github/workflows/reinf-sender.yml` em `windows-latest`, a partir do commit do repositório. O log do build fica no GitHub Actions.
-- Dependências instaladas com `pip --require-hashes` a partir de `empacotar/requirements-build.lock`: cada pacote tem versão e hash SHA-256 fixos.
-- Ações do GitHub fixadas por hash de commit.
-- A cada alteração, o workflow roda: testes em Windows e Linux, `pip-audit` (vulnerabilidades conhecidas nas dependências), `bandit` e `ruff` com regras de segurança (análise estática), e um teste do próprio `.exe` com certificado de teste.
-- O SHA-256 do `.exe` é publicado junto com o arquivo e no resumo do build.
+- Tudo o que entra no `.exe` é instalado com `pip --require-hashes` a partir de `empacotar/requirements-build.lock`: cada pacote tem versão e hash SHA-256 fixos. (As ferramentas que só rodam nos testes e nas verificações, como `pytest`, `pip-audit`, `bandit` e `ruff`, usam a versão mais recente e não vão para o executável.)
+- Ações do GitHub fixadas por hash de commit (conferidos contra as tags oficiais).
+- A cada alteração, o workflow roda: testes em Windows e Linux, `pip-audit` (vulnerabilidades conhecidas nas dependências do executável), `bandit` (severidade média ou maior) e `ruff` com regras de segurança (análise estática), e um teste do próprio `.exe` com certificado de teste.
+- O SHA-256 do `.exe` é publicado junto com o arquivo e no resumo do build. Ele prova que o arquivo não foi corrompido, mas, por estar no mesmo lugar que o `.exe`, não prova sozinho quem o gerou.
+- Por isso o workflow também publica uma **atestação de proveniência** assinada (Sigstore, emitida pelo próprio GitHub Actions), que liga o hash do `.exe` ao repositório, ao workflow e ao commit que o geraram.
+- Uma release só é publicada se a tag apontar para um commit que já está na branch `main`.
 
 ### Conferir o executável
 
@@ -73,7 +78,17 @@ Get-FileHash .\reinf-sender.exe -Algorithm SHA256
 
 O resultado deve ser igual ao conteúdo de `reinf-sender.exe.sha256` e ao SHA-256 mostrado no resumo do build.
 
+Para conferir a origem (requer o GitHub CLI):
+
+```
+gh attestation verify .\reinf-sender.exe --repo BS15/AdministrativeToolBox
+```
+
+A verificação confirma que este arquivo exato foi gerado pelo workflow deste repositório, e mostra o commit.
+
 ### Gerar o executável a partir do código (opcional)
+
+O PyInstaller não gera executáveis idênticos byte a byte (há carimbos de data e caminhos), então o SHA-256 de um build local não vai coincidir com o publicado. Use o build local para revisar o código; use a atestação para conferir o arquivo distribuído.
 
 ```
 cd reinf-sender
@@ -86,15 +101,19 @@ py -3.12 -m venv .venv
 
 1. **Assinar o `.exe`** com o certificado de assinatura de código do órgão, se houver (`signtool sign /fd SHA256 /tr <servidor de carimbo de tempo> /td SHA256 reinf-sender.exe`). Executáveis gerados com PyInstaller sem assinatura podem disparar o SmartScreen ou falsos positivos de antivírus.
 2. Liberar saída HTTPS apenas para os dois hosts da Receita.
-3. Guardar o `.pfx` em pasta acessível só ao usuário responsável; o programa não precisa de acesso a ele fora da sessão.
-4. Usar com conta de usuário comum (sem administrador).
-5. Fazer backup de `%LOCALAPPDATA%\reinf-sender\`: os recibos são necessários para retificar ou excluir eventos depois.
+3. Preferir uma estação de uso individual. Em servidor de terminal (RDS/Citrix) compartilhado, a interface continua protegida pelas credenciais da sessão, mas a área de memória e a pasta temporária ficam na mesma máquina que outros usuários.
+4. Guardar o `.pfx` em pasta acessível só ao usuário responsável; o programa não precisa de acesso a ele fora da sessão.
+5. Usar com conta de usuário comum (sem administrador).
+6. Fazer backup de `%LOCALAPPDATA%\reinf-sender\`: os recibos são necessários para retificar ou excluir eventos depois.
 
 ## Riscos residuais
 
 - Enquanto o certificado está carregado, quem tiver acesso à sessão Windows do usuário pode usar a interface. Feche o programa ou clique em "Esquecer certificado" ao terminar, e bloqueie a tela ao se ausentar.
 - O link de entrada aparece na janela do programa; não o compartilhe.
 - O registro SQLite não é cifrado (não contém segredos, mas contém dados fiscais).
+- Chave e senha ficam na memória do processo enquanto o certificado está carregado e podem permanecer nela depois de "esquecidas", até serem sobrescritas. Um administrador da máquina, um despejo de memória (crash dump) ou o arquivo de paginação podem conter essas cópias. Isso vale para qualquer programa que use certificado A1.
+- No modo linha de comando, se a senha for passada pela variável `REINF_CERT_SENHA`, ela fica visível para outros programas do mesmo usuário enquanto a variável existir. Prefira digitar a senha quando pedida.
+- O `.exe` não tem assinatura de código (Authenticode) enquanto o órgão não assiná-lo (Recomendação 1).
 
 ## Componentes de terceiros
 
