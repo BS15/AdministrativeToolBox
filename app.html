@@ -76,6 +76,32 @@
     body.standalone header p { display: none; }
     body.standalone .panel { max-width: 900px; margin-top: 1.25rem; }
     body.standalone footer { padding-top: 1rem; }
+    /* Conciliação de pagamentos */
+    #panel-conciliacao, body.standalone #panel-conciliacao { max-width: 1280px; }
+    #panel-conciliacao .card h3 { font-size: 0.9rem; color: #003366; margin: 1.1rem 0 0.4rem; }
+    .conc-table { width: 100%; border-collapse: collapse; font-size: 0.8rem; margin-top: 0.4rem; }
+    .conc-table th { background: #eef2f7; text-align: left; padding: 0.35rem 0.45rem; border-bottom: 1px solid #ccd5e0; position: sticky; top: 0; }
+    .conc-table td { padding: 0.3rem 0.45rem; border-bottom: 1px solid #edf0f4; vertical-align: top; }
+    .conc-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .conc-hist { max-width: 420px; }
+    .conc-sub { font-size: 0.72rem; color: #667; }
+    .conc-badge { display: inline-block; padding: 0.1rem 0.45rem; border-radius: 999px; font-size: 0.72rem; font-weight: 600; white-space: nowrap; }
+    .conc-ok { background: #d4edda; color: #155724; }
+    .conc-grupo { background: #dbeafe; color: #1e40af; }
+    .conc-div { background: #fff3cd; color: #7a5400; }
+    .conc-falta { background: #f8d7da; color: #721c24; }
+    .conc-tr-ok td { background: #f3fbf5; }
+    .conc-tr-falta td { background: #fdf1f2; }
+    .conc-total td { font-weight: 700; background: #f5f7fa; }
+    .conc-so-pend tr.conc-linha-ok { display: none; }
+    .conc-check { display: inline-flex; align-items: center; gap: 0.4rem; margin: 0 0 0.3rem; }
+    .conc-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.6rem; margin-bottom: 1rem; }
+    .conc-kpis > div { background: #f5f7fa; border-radius: 6px; padding: 0.6rem; font-size: 0.75rem; color: #556; }
+    .conc-kpis span { display: block; font-size: 1.35rem; font-weight: 700; color: #003366; }
+    .conc-kpis .conc-k-ok span { color: #198754; }
+    .conc-kpis .conc-k-div span { color: #b07800; }
+    .conc-kpis .conc-k-falta span { color: #b02a37; }
+    details summary { cursor: pointer; }
   </style>
 </head>
 <body>
@@ -90,6 +116,7 @@
   <a href="./efd-reinf.html">Standalone: EFD-Reinf</a>
   <a href="./diarias.html">Standalone: Diarias</a>
   <a href="./boleto-extraction.html">Standalone: Boletos PDF</a>
+  <a href="./conciliacao-pagamentos.html">Standalone: Conciliação de Pagamentos</a>
 </div>
 
 <div class="tabs">
@@ -97,6 +124,7 @@
   <button class="tab-btn" onclick="switchTab('reinf', this)">EFD-Reinf → ZIP de XMLs</button>
   <button class="tab-btn" onclick="switchTab('diarias', this)">Diárias Lote → SCD PDF</button>
   <button class="tab-btn" onclick="switchTab('boleto', this)">Boletos PDF → CSV</button>
+  <button class="tab-btn" onclick="switchTab('conciliacao', this)">Conciliação de Pagamentos</button>
 </div>
 
 <!-- ── PAINEL SISCAC ───────────────────────────────────────────────── -->
@@ -282,18 +310,48 @@
   </div>
 </div>
 
+<!-- ── PAINEL CONCILIAÇÃO DE PAGAMENTOS ────────────────────────────────── -->
+<div id="panel-conciliacao" class="panel">
+  <div class="card">
+    <h2>Conciliação de Pagamentos (Razão × Fluxo de Caixa)</h2>
+    <label>Razão da conta bancária (.csv exportado do sistema contábil)</label>
+    <input type="file" id="conc-razao-file" accept=".csv,.txt" />
+
+    <label>Planilha de fluxo de caixa / conciliação bancária (.xlsx)</label>
+    <input type="file" id="conc-fluxo-file" accept=".xlsx,.xls,.xlsm,.csv" />
+
+    <div class="row2">
+      <div>
+        <label>Registro contábil da arrecadação</label>
+        <input type="text" id="conc-reg-arrecadacao" value="51.001" />
+      </div>
+      <div>
+        <label>Tolerância para apontar "valor próximo" (R$)</label>
+        <input type="number" id="conc-tolerancia" value="1.00" min="0" step="0.01" />
+      </div>
+    </div>
+
+    <button class="run-btn" id="conc-btn" onclick="runConciliacao()">Conciliar</button>
+    <div id="conc-status" class="status-box"></div>
+    <div id="conc-download"></div>
+  </div>
+
+  <div id="conc-result"></div>
+</div>
+
 <footer>AdministrativeToolBox · uso interno</footer>
 
 <script>
 // ═══════════════════════════════════════════════════════════════════════════
 // UI helpers
 // ═══════════════════════════════════════════════════════════════════════════
-const APP_NAMES = ['siscac', 'reinf', 'diarias', 'boleto'];
+const APP_NAMES = ['siscac', 'reinf', 'diarias', 'boleto', 'conciliacao'];
 const APP_TITLES = {
   siscac: 'Payments Report Extraction (SISCAC)',
   reinf: 'EFD-Reinf XML Generator',
   diarias: 'Diarias SCD Generator',
   boleto: 'Boleto Digitable Line Extractor',
+  conciliacao: 'Conciliação de Pagamentos',
 };
 
 function parseHashParams() {
@@ -2459,6 +2517,665 @@ window.addEventListener('load', async () => {
 });
 
 window.addEventListener('hashchange', initializeAppFromHash);
+</script>
+<script>
+// ═══════════════════════════════════════════════════════════════════════════
+// Conciliação de Pagamentos: Razão (CSV) × Fluxo de Caixa (XLSX)
+//
+// Razão:  agrupa lançamentos pelo "N° Pagamento" encontrado em
+//         Histórico Padrão / Credor / Complemento e soma o valor de cada
+//         processo (crédito − débito). Para o registro contábil da arrecadação
+//         (padrão 51.001) soma, por dia, débito − crédito.
+// Planilha: lê a seção "PAGAMENTOS" (DATA / HISTÓRICO / DÉBITO / CRÉDITO /
+//         SALDO) até a linha "TOTAL ..." e, se existir, a seção
+//         "RECEBIMENTO ANUIDADES" para conferir a arrecadação diária.
+// Todos os valores são tratados em centavos (inteiros) para evitar erros de
+// arredondamento.
+// ═══════════════════════════════════════════════════════════════════════════
+
+const CONC_JANELA_DIAS = 3;      // janela de datas para correspondências agrupadas
+const CONC_MAX_GRUPO = 4;        // nº máximo de itens numa correspondência agrupada
+const CONC_MAX_CANDIDATOS = 40;  // limite de candidatos na busca de combinações
+
+let concUltimoResultado = null;
+
+function concNorm(s) {
+  return String(s == null ? '' : s)
+    .normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .replace(/\s+/g, ' ').trim().toUpperCase();
+}
+
+function concEsc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+// "1.234,56" / "-1.234,56" / 1234.56 → centavos
+function concCentavos(v) {
+  if (v == null || v === '') return 0;
+  if (typeof v === 'number') return Math.round(v * 100);
+  let s = String(v).trim().replace(/\s/g, '').replace(/^R\$/i, '');
+  if (!s) return 0;
+  let neg = false;
+  if (/^\(.*\)$/.test(s)) { neg = true; s = s.slice(1, -1); }
+  if (s.startsWith('-')) { neg = true; s = s.slice(1); }
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  else if ((s.match(/\./g) || []).length > 1) s = s.replace(/\./g, '');
+  const n = parseFloat(s);
+  if (isNaN(n)) return 0;
+  return Math.round((neg ? -n : n) * 100);
+}
+
+function concFmt(c) {
+  const neg = c < 0;
+  const abs = Math.abs(c);
+  const inteiro = Math.floor(abs / 100).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  const cent = String(abs % 100).padStart(2, '0');
+  return (neg ? '-' : '') + inteiro + ',' + cent;
+}
+
+// Datas como "AAAA-MM-DD" (chave) a partir de dd/mm/aaaa, Date ou serial do Excel
+function concData(v) {
+  if (v == null || v === '') return null;
+  if (v instanceof Date && !isNaN(v)) {
+    // SheetJS cria datas no fuso local; arredonda para o dia mais próximo
+    const d = new Date(v.getTime() + 12 * 3600 * 1000);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+  if (typeof v === 'number' && v > 20000 && v < 80000) {
+    const d = new Date(Math.round((v - 25569) * 86400 * 1000));
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+  }
+  const m = String(v).trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+  if (!m) return null;
+  let ano = m[3].length === 2 ? '20' + m[3] : m[3];
+  return `${ano}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+}
+
+function concDataBR(k) {
+  if (!k) return '';
+  const [a, m, d] = k.split('-');
+  return `${d}/${m}/${a}`;
+}
+
+function concDiasEntre(a, b) {
+  if (!a || !b) return 9999;
+  return Math.round(Math.abs(Date.parse(a + 'T12:00:00Z') - Date.parse(b + 'T12:00:00Z')) / 86400000);
+}
+
+function concDecodificar(buf) {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(buf).replace(/^﻿/, '');
+  } catch (e) {
+    return new TextDecoder('windows-1252').decode(buf).replace(/^﻿/, '');
+  }
+}
+
+// Parser CSV completo (aspas, aspas duplicadas e quebras de linha dentro de aspas)
+function concParseCsv(text, sep) {
+  const rows = [];
+  let row = [], cur = '', inQ = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQ) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') { cur += '"'; i++; } else inQ = false;
+      } else cur += ch;
+    } else if (ch === '"') inQ = true;
+    else if (ch === sep) { row.push(cur); cur = ''; }
+    else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      row.push(cur); rows.push(row); row = []; cur = '';
+    } else cur += ch;
+  }
+  if (cur !== '' || row.length) { row.push(cur); rows.push(row); }
+  return rows;
+}
+
+function concDetectarSeparador(text) {
+  const amostra = text.slice(0, 4096);
+  let melhor = ';', max = -1;
+  for (const c of [';', ',', '\t', '|']) {
+    const n = amostra.split(c).length;
+    if (n > max) { max = n; melhor = c; }
+  }
+  return melhor;
+}
+
+const CONC_RE_PAGAMENTO = /N\s*[°ºo]?\.?\s*(?:do\s+)?Pagamento\s*:?\s*([0-9]{4}PG[0-9]+|[A-Z0-9][A-Z0-9\/.-]*[0-9])/i;
+const CONC_RE_COMPROVANTE = /N\s*[°ºo]?\.?\s*Comprovante\s*:?\s*([^;]+)/i;
+
+// ── Razão ──────────────────────────────────────────────────────────────────
+function concLerRazao(text, regArrecadacao) {
+  const rows = concParseCsv(text, concDetectarSeparador(text));
+
+  // Cabeçalho: linha que contém "Histórico" e "Registro Contábil"
+  let hIdx = -1;
+  for (let i = 0; i < Math.min(rows.length, 60); i++) {
+    const n = rows[i].map(concNorm);
+    if (n.some(c => c.startsWith('HISTORICO')) && n.some(c => c.includes('REGISTRO CONTABIL'))) { hIdx = i; break; }
+  }
+  if (hIdx < 0) throw new Error('Razão: não encontrei o cabeçalho com "Histórico" e "Registro Contábil".');
+
+  const cab = rows[hIdx].map(concNorm);
+  const col = {
+    data: cab.findIndex(c => c === 'DATA'),
+    hist: cab.findIndex(c => c.startsWith('HISTORICO')),
+    lanc: cab.findIndex(c => c.includes('LANCAMENTO')),
+    reg: cab.findIndex(c => c.includes('REGISTRO CONTABIL')),
+    deb: -1, cred: -1,
+  };
+  // Débito / Crédito podem estar na mesma linha ou na linha seguinte
+  for (const r of [rows[hIdx], rows[hIdx + 1] || []]) {
+    r.map(concNorm).forEach((c, j) => {
+      if (c === 'DEBITO' && col.deb < 0) col.deb = j;
+      if (c === 'CREDITO' && col.cred < 0) col.cred = j;
+    });
+  }
+  if (col.data < 0 || col.hist < 0 || col.deb < 0 || col.cred < 0) {
+    throw new Error('Razão: colunas Data / Histórico / Débito / Crédito não identificadas.');
+  }
+
+  const processos = new Map();   // nº pagamento → {...}
+  const arrecadacao = new Map(); // data → {deb, cred}
+  const outros = [];
+  let conta = '';
+  for (let i = 0; i < hIdx; i++) {
+    const ci = rows[i].findIndex(c => concNorm(c).startsWith('NUMERO DA CONTA'));
+    if (ci >= 0) {
+      const resto = rows[i].slice(ci + 1).map(c => String(c).trim()).filter(Boolean);
+      const di = resto.findIndex(c => concNorm(c).startsWith('DESCRICAO'));
+      conta = [resto[0], di >= 0 ? resto[di + 1] : ''].filter(Boolean).join(' · ');
+    }
+  }
+  const regAlvo = concNorm(regArrecadacao || '51.001');
+
+  for (let i = hIdx + 1; i < rows.length; i++) {
+    const r = rows[i];
+    const contaIdx = r.findIndex(c => concNorm(c).startsWith('NUMERO DA CONTA'));
+    if (contaIdx >= 0) {
+      conta = (r.slice(contaIdx + 1).find(c => String(c).trim()) || '').trim();
+      continue;
+    }
+    const data = concData(r[col.data]);
+    if (!data) continue;
+    const hist = String(r[col.hist] || '').replace(/\s+/g, ' ').trim();
+    const reg = col.reg >= 0 ? String(r[col.reg] || '').trim() : '';
+    const lanc = col.lanc >= 0 ? String(r[col.lanc] || '').trim() : '';
+    const deb = concCentavos(r[col.deb]);
+    const cred = concCentavos(r[col.cred]);
+    const linha = { linha: i + 1, data, hist, reg, lanc, deb, cred, conta };
+
+    if (reg && concNorm(reg) === regAlvo) {
+      const a = arrecadacao.get(data) || { data, deb: 0, cred: 0, lancamentos: [] };
+      a.deb += deb; a.cred += cred; a.lancamentos.push(linha);
+      arrecadacao.set(data, a);
+      continue;
+    }
+
+    const m = hist.match(CONC_RE_PAGAMENTO);
+    if (m) {
+      const num = m[1].toUpperCase();
+      const p = processos.get(num) || { num, data, deb: 0, cred: 0, lancamentos: [], registros: new Set(), comprovante: '', hist: '' };
+      p.deb += deb; p.cred += cred; p.lancamentos.push(linha);
+      if (reg) p.registros.add(reg);
+      if (data < p.data) p.data = data;
+      const desc = hist.replace(/N\s*[°ºo]?\.?\s*Pagamento.*$/i, '').trim();
+      if (!p.hist && desc) p.hist = desc;
+      const cm = hist.match(CONC_RE_COMPROVANTE);
+      if (cm && !p.comprovante) p.comprovante = cm[1].trim();
+      processos.set(num, p);
+    } else {
+      outros.push(linha);
+    }
+  }
+
+  const listaProc = [...processos.values()].map(p => ({
+    ...p,
+    registros: [...p.registros].sort(),
+    valor: p.cred - p.deb, // saída do banco = crédito na conta bancária
+  }));
+  const listaArr = [...arrecadacao.values()]
+    .map(a => ({ ...a, valor: a.deb - a.cred }))
+    .sort((a, b) => a.data.localeCompare(b.data));
+
+  return { processos: listaProc, arrecadacao: listaArr, outros, conta };
+}
+
+// ── Planilha de fluxo de caixa ─────────────────────────────────────────────
+function concLerSecao(rows, tituloAlvo, sinal) {
+  // sinal: +1 → valor = débito − crédito (pagamentos); −1 → crédito − débito (recebimentos)
+  let tIdx = -1;
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i] || [];
+    const textos = r.filter(c => c != null && String(c).trim() !== '').map(concNorm);
+    if (textos.length === 1 && textos[0] === tituloAlvo) { tIdx = i; break; }
+  }
+  if (tIdx < 0) return null;
+
+  // Cabeçalho logo abaixo do título
+  let hIdx = -1;
+  for (let i = tIdx + 1; i < Math.min(rows.length, tIdx + 5); i++) {
+    const n = (rows[i] || []).map(concNorm);
+    if (n.includes('DATA') && (n.includes('DEBITO') || n.includes('CREDITO'))) { hIdx = i; break; }
+  }
+  if (hIdx < 0) return null;
+  const cab = rows[hIdx].map(concNorm);
+  const col = {
+    data: cab.indexOf('DATA'),
+    hist: cab.findIndex(c => c.startsWith('HISTORICO')),
+    deb: cab.indexOf('DEBITO'),
+    cred: cab.indexOf('CREDITO'),
+    saldo: cab.indexOf('SALDO'),
+  };
+
+  const entradas = [];
+  let total = null;
+  for (let i = hIdx + 1; i < rows.length; i++) {
+    const r = rows[i] || [];
+    const primeiro = concNorm(r.find(c => c != null && String(c).trim() !== '') || '');
+    if (primeiro.startsWith('TOTAL')) {
+      const deb = col.deb >= 0 ? concCentavos(r[col.deb]) : 0;
+      const cred = col.cred >= 0 ? concCentavos(r[col.cred]) : 0;
+      const saldo = col.saldo >= 0 && r[col.saldo] != null && r[col.saldo] !== '' ? concCentavos(r[col.saldo]) : null;
+      total = { linha: i + 1, rotulo: String(r.find(c => c != null && String(c).trim() !== '')).trim(), deb, cred,
+                saldo: saldo != null ? saldo : sinal * (deb - cred) };
+      break;
+    }
+    const deb = col.deb >= 0 ? concCentavos(r[col.deb]) : 0;
+    const cred = col.cred >= 0 ? concCentavos(r[col.cred]) : 0;
+    const hist = col.hist >= 0 ? String(r[col.hist] == null ? '' : r[col.hist]).replace(/\s+/g, ' ').trim() : '';
+    const valor = sinal * (deb - cred);
+    if (!valor && !hist) continue;
+    if (!valor && !deb && !cred) continue;
+    entradas.push({ linha: i + 1, data: concData(r[col.data]), hist, deb, cred, valor });
+  }
+  return { tituloLinha: tIdx + 1, entradas, total };
+}
+
+function concLerFluxo(buf, nomeArquivo) {
+  let wb;
+  if (/\.csv$/i.test(nomeArquivo)) {
+    const text = concDecodificar(buf);
+    wb = XLSX.read(text, { type: 'string', cellDates: true, raw: false, FS: concDetectarSeparador(text) });
+  } else {
+    wb = XLSX.read(buf, { type: 'array', cellDates: true });
+  }
+  for (const nome of wb.SheetNames) {
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[nome], { header: 1, defval: null, raw: true });
+    const pagamentos = concLerSecao(rows, 'PAGAMENTOS', +1);
+    if (pagamentos) {
+      const recebimentos = concLerSecao(rows, 'RECEBIMENTO ANUIDADES', -1)
+        || concLerSecao(rows, 'RECEBIMENTO DE ANUIDADES', -1);
+      return { aba: nome, pagamentos, recebimentos };
+    }
+  }
+  throw new Error('Planilha: não encontrei a seção "PAGAMENTOS" (título sozinho na linha, seguido de DATA / HISTÓRICO / DÉBITO / CRÉDITO).');
+}
+
+// ── Correspondência processos × pagamentos ─────────────────────────────────
+function concCombinacoes(itens, alvo, maxK, chave) {
+  // Procura subconjunto (2..maxK itens) cuja soma == alvo. Retorna a primeira encontrada.
+  const n = itens.length;
+  const vals = itens.map(chave);
+  let achado = null;
+  const escolha = [];
+  function busca(inicio, k, soma) {
+    if (achado) return;
+    if (escolha.length === k) { if (soma === alvo) achado = escolha.map(i => itens[i]); return; }
+    for (let i = inicio; i < n && !achado; i++) {
+      escolha.push(i);
+      busca(i + 1, k, soma + vals[i]);
+      escolha.pop();
+    }
+  }
+  for (let k = 2; k <= Math.min(maxK, n) && !achado; k++) busca(0, k, 0);
+  return achado;
+}
+
+function concPrefixo(hist) {
+  // "ORBENK - APOIO ADM ..." → "ORBENK"; "UNIFIQUE - LINK" → "UNIFIQUE"
+  const n = concNorm(hist);
+  const p = n.split(/\s+-\s+/)[0];
+  return p.length >= 3 ? p : n.split(' ').slice(0, 2).join(' ');
+}
+
+function concConciliar(razao, fluxo, toleranciaCent) {
+  const P = razao.processos.map((p, i) => ({ ...p, id: 'P' + i, status: null, par: [], obs: '' }));
+  const E = fluxo.pagamentos.entradas.map((e, i) => ({ ...e, id: 'E' + i, status: null, par: [], obs: '' }));
+  const livresP = () => P.filter(p => !p.status);
+  const livresE = () => E.filter(e => !e.status);
+
+  function liga(ps, es, status, obs) {
+    ps.forEach(p => { p.status = status; p.par = es; p.obs = obs || ''; });
+    es.forEach(e => { e.status = status; e.par = ps; e.obs = obs || ''; });
+  }
+
+  // 1) Valor exato 1:1 (prefere a data mais próxima)
+  for (const e of E) {
+    const cands = livresP().filter(p => p.valor === e.valor);
+    if (!cands.length) continue;
+    cands.sort((a, b) => concDiasEntre(a.data, e.data) - concDiasEntre(b.data, e.data));
+    const p = cands[0];
+    const dd = concDiasEntre(p.data, e.data);
+    liga([p], [e], 'ok', dd ? `Data diferente (${dd} dia${dd > 1 ? 's' : ''})` : '');
+  }
+
+  // 2) Vários processos → uma entrada da planilha
+  for (const e of livresE()) {
+    const cands = livresP().filter(p => p.valor > 0 && p.valor < e.valor && concDiasEntre(p.data, e.data) <= CONC_JANELA_DIAS)
+      .sort((a, b) => concDiasEntre(a.data, e.data) - concDiasEntre(b.data, e.data)).slice(0, CONC_MAX_CANDIDATOS);
+    const comb = concCombinacoes(cands, e.valor, CONC_MAX_GRUPO, p => p.valor);
+    if (comb) liga(comb, [e], 'grupo', `${comb.length} processos somados correspondem a 1 linha da planilha`);
+  }
+
+  // 3) Um processo → várias entradas da planilha (mesmo fornecedor/prefixo, ou combinação)
+  for (const p of livresP()) {
+    const cands = livresE().filter(e => e.valor > 0 && e.valor < p.valor && concDiasEntre(p.data, e.data) <= CONC_JANELA_DIAS);
+    const grupos = new Map();
+    cands.forEach(e => {
+      const k = e.data + '|' + concPrefixo(e.hist);
+      if (!grupos.has(k)) grupos.set(k, []);
+      grupos.get(k).push(e);
+    });
+    let achou = null;
+    for (const g of grupos.values()) {
+      if (g.length > 1 && g.reduce((s, e) => s + e.valor, 0) === p.valor) { achou = g; break; }
+    }
+    if (!achou) {
+      const c = cands.sort((a, b) => concDiasEntre(a.data, p.data) - concDiasEntre(b.data, p.data)).slice(0, CONC_MAX_CANDIDATOS);
+      achou = concCombinacoes(c, p.valor, CONC_MAX_GRUPO, e => e.valor);
+    }
+    if (achou) liga([p], achou, 'grupo', `1 processo corresponde a ${achou.length} linhas da planilha`);
+  }
+
+  // 4) Valores próximos (divergência dentro da tolerância)
+  if (toleranciaCent > 0) {
+    for (const e of livresE()) {
+      const cands = livresP().filter(p => Math.abs(p.valor - e.valor) <= toleranciaCent)
+        .sort((a, b) => (Math.abs(a.valor - e.valor) - Math.abs(b.valor - e.valor)) || (concDiasEntre(a.data, e.data) - concDiasEntre(b.data, e.data)));
+      if (cands.length) {
+        const p = cands[0];
+        liga([p], [e], 'divergente', `Diferença de R$ ${concFmt(e.valor - p.valor)} (planilha − razão)`);
+      }
+    }
+  }
+
+  // 5) Entradas restantes: procura lançamentos do razão SEM nº de pagamento (ex.: suprimento de fundos)
+  const outrosSaida = razao.outros.filter(o => o.cred - o.deb > 0).map(o => ({ ...o, valor: o.cred - o.deb, usado: false }));
+  for (const e of livresE()) {
+    const livres = outrosSaida.filter(o => !o.usado && concDiasEntre(o.data, e.data) <= CONC_JANELA_DIAS);
+    let achou = livres.filter(o => o.valor === e.valor).sort((a, b) => concDiasEntre(a.data, e.data) - concDiasEntre(b.data, e.data)).slice(0, 1);
+    if (!achou.length) {
+      const grupos = new Map();
+      livres.forEach(o => {
+        const k = o.data + '|' + concNorm(o.hist).split(' ').slice(0, 3).join(' ');
+        if (!grupos.has(k)) grupos.set(k, []);
+        grupos.get(k).push(o);
+      });
+      for (const g of grupos.values()) {
+        if (g.reduce((s, o) => s + o.valor, 0) === e.valor) { achou = g; break; }
+      }
+    }
+    if (achou.length) {
+      achou.forEach(o => { o.usado = true; });
+      e.status = 'semnumero';
+      e.outros = achou;
+      e.obs = `Corresponde a ${achou.length} lançamento(s) do razão sem nº de pagamento`;
+    }
+  }
+
+  livresP().forEach(p => { p.status = 'faltaplanilha'; p.obs = 'Processo do razão sem linha correspondente em PAGAMENTOS'; });
+  livresE().forEach(e => { e.status = 'faltarazao'; e.obs = 'Linha de PAGAMENTOS sem processo correspondente no razão'; });
+
+  // Arrecadação diária × recebimento de anuidades (se a seção existir)
+  const rec = new Map();
+  if (fluxo.recebimentos) fluxo.recebimentos.entradas.forEach(e => rec.set(e.data, (rec.get(e.data) || 0) + e.valor));
+  const datasArr = new Set([...razao.arrecadacao.map(a => a.data), ...rec.keys()]);
+  const arrecadacao = [...datasArr].sort().map(d => {
+    const a = razao.arrecadacao.find(x => x.data === d);
+    const valor = a ? a.valor : 0;
+    const planilha = fluxo.recebimentos ? (rec.get(d) || 0) : null;
+    return { data: d, deb: a ? a.deb : 0, cred: a ? a.cred : 0, valor, planilha,
+             dif: planilha == null ? null : planilha - valor };
+  }).filter(a => a.valor || a.planilha);
+
+  const somaP = P.reduce((s, p) => s + p.valor, 0);
+  const somaE = E.reduce((s, e) => s + e.valor, 0);
+  const somaArr = razao.arrecadacao.reduce((s, a) => s + a.valor, 0);
+  const somaRec = fluxo.recebimentos ? fluxo.recebimentos.entradas.reduce((s, e) => s + e.valor, 0) : null;
+  const saldoPag = fluxo.pagamentos.total ? fluxo.pagamentos.total.saldo : somaE;
+
+  return {
+    P, E, arrecadacao, outros: razao.outros, outrosSaida,
+    totais: { somaP, somaE, somaArr, somaRec, saldoPag, conta: razao.conta, aba: fluxo.aba,
+              totalLinha: fluxo.pagamentos.total },
+  };
+}
+
+// ── Renderização ───────────────────────────────────────────────────────────
+const CONC_STATUS = {
+  ok:            { txt: 'Conciliado',               cls: 'conc-ok' },
+  grupo:         { txt: 'Conciliado (agrupado)',    cls: 'conc-grupo' },
+  divergente:    { txt: 'Valor divergente',         cls: 'conc-div' },
+  semnumero:     { txt: 'Lanç. sem nº pagamento',   cls: 'conc-grupo' },
+  faltaplanilha: { txt: 'Sem correspondente',       cls: 'conc-falta' },
+  faltarazao:    { txt: 'Sem correspondente',       cls: 'conc-falta' },
+};
+
+function concBadge(st) {
+  const s = CONC_STATUS[st] || { txt: st, cls: '' };
+  return `<span class="conc-badge ${s.cls}">${s.txt}</span>`;
+}
+
+function concLinhaTotal(rotulo, a, b, rotA, rotB) {
+  const dif = b - a;
+  return `<tr class="${dif === 0 ? 'conc-tr-ok' : 'conc-tr-falta'}">
+    <td>${rotulo}</td><td class="num">${concFmt(a)}<div class="conc-sub">${rotA}</div></td>
+    <td class="num">${concFmt(b)}<div class="conc-sub">${rotB}</div></td>
+    <td class="num"><b>${concFmt(dif)}</b></td><td>${dif === 0 ? '✔ confere' : '✖ diferença'}</td></tr>`;
+}
+
+function concDescrPar(lista, tipo) {
+  if (!lista || !lista.length) return '';
+  if (tipo === 'E') {
+    return lista.map(e => `<div>L${e.linha} · ${concDataBR(e.data)} · ${concEsc(e.hist)} · <b>${concFmt(e.valor)}</b></div>`).join('');
+  }
+  return lista.map(p => `<div><b>${concEsc(p.num)}</b> · ${concDataBR(p.data)} · ${concFmt(p.valor)}</div>`).join('');
+}
+
+function concRender(res) {
+  const t = res.totais;
+  const cont = st => res.P.filter(p => p.status === st).length;
+  const contE = st => res.E.filter(e => e.status === st).length;
+  const pendP = res.P.filter(p => p.status === 'faltaplanilha' || p.status === 'divergente');
+  const pendE = res.E.filter(e => e.status === 'faltarazao' || e.status === 'divergente');
+
+  let html = '';
+
+  // Resumo
+  html += `<div class="card"><h2>Resumo</h2>
+    <div class="conc-kpis">
+      <div><span>${res.P.length}</span>processos no razão</div>
+      <div><span>${res.E.length}</span>linhas em PAGAMENTOS</div>
+      <div class="conc-k-ok"><span>${cont('ok') + cont('grupo')}</span>processos conciliados</div>
+      <div class="conc-k-div"><span>${cont('divergente')}</span>com valor divergente</div>
+      <div class="conc-k-falta"><span>${cont('faltaplanilha')}</span>processos sem linha na planilha</div>
+      <div class="conc-k-falta"><span>${contE('faltarazao')}</span>linhas da planilha sem processo</div>
+    </div>
+    <table class="conc-table"><thead><tr><th>Comparação</th><th>Razão</th><th>Planilha</th><th>Diferença (planilha − razão)</th><th></th></tr></thead><tbody>
+      ${concLinhaTotal('Σ processos × Σ PAGAMENTOS', t.somaP, t.somaE, 'soma por nº de pagamento', 'soma das linhas de PAGAMENTOS')}
+      ${t.somaRec != null ? concLinhaTotal('Σ arrecadação (51.001, débito − crédito) × RECEBIMENTO ANUIDADES', t.somaArr, t.somaRec, 'arrecadação do razão', 'recebimento de anuidades') : ''}
+      ${concLinhaTotal('Arrecadação + processos × saldo de PAGAMENTOS', t.somaArr + t.somaP, t.saldoPag, `${concFmt(t.somaArr)} + ${concFmt(t.somaP)}`, t.totalLinha ? `${concEsc(t.totalLinha.rotulo)} (linha ${t.totalLinha.linha})` : 'soma das linhas')}
+    </tbody></table>
+    <div class="conc-sub" style="margin-top:.5rem">Conta do razão: ${concEsc(t.conta || '—')} · Aba da planilha: ${concEsc(t.aba)}</div>
+  </div>`;
+
+  // Pendências
+  const divs = res.P.filter(p => p.status === 'divergente');
+  html += `<div class="card"><h2>Pendências para a contadoria</h2>`;
+  if (!pendP.length && !pendE.length) {
+    html += `<div class="status-box ok">Nenhuma pendência: todos os processos e todas as linhas de PAGAMENTOS têm correspondente.</div>`;
+  } else {
+    if (divs.length) {
+      html += `<h3>Valores divergentes (${divs.length})</h3>
+      <table class="conc-table"><thead><tr><th>Nº pagamento</th><th>Data razão</th><th>Histórico razão</th><th class="num">Valor razão</th><th>Linha planilha</th><th class="num">Valor planilha</th><th class="num">Diferença</th></tr></thead><tbody>
+      ${divs.map(p => { const e = p.par[0]; return `<tr><td><b>${concEsc(p.num)}</b></td><td>${concDataBR(p.data)}</td><td class="conc-hist">${concEsc(p.hist)}</td>
+        <td class="num">${concFmt(p.valor)}</td><td>L${e.linha} · ${concDataBR(e.data)} · ${concEsc(e.hist)}</td><td class="num">${concFmt(e.valor)}</td>
+        <td class="num"><b>${concFmt(e.valor - p.valor)}</b></td></tr>`; }).join('')}
+      </tbody></table>`;
+    }
+    const soP = pendP.filter(p => p.status === 'faltaplanilha');
+    const soE = pendE.filter(e => e.status === 'faltarazao');
+    html += `<h3>Processos do razão sem correspondente em PAGAMENTOS (${soP.length})</h3>`;
+    html += soP.length ? `<table class="conc-table"><thead><tr><th>Nº pagamento</th><th>Data</th><th>Histórico</th><th>Registros</th><th class="num">Valor razão</th></tr></thead><tbody>
+      ${soP.map(p => `<tr><td><b>${concEsc(p.num)}</b></td><td>${concDataBR(p.data)}</td><td class="conc-hist">${concEsc(p.hist)}</td>
+        <td>${concEsc(p.registros.join(', '))}</td><td class="num">${concFmt(p.valor)}</td></tr>`).join('')}
+      </tbody></table>` : '<p class="conc-sub">Nenhum.</p>';
+    html += `<h3>Linhas de PAGAMENTOS sem processo correspondente no razão (${soE.length})</h3>`;
+    html += soE.length ? `<table class="conc-table"><thead><tr><th>Linha</th><th>Data</th><th>Histórico</th><th class="num">Valor planilha</th></tr></thead><tbody>
+      ${soE.map(e => `<tr><td>${e.linha}</td><td>${concDataBR(e.data)}</td><td class="conc-hist">${concEsc(e.hist)}</td>
+        <td class="num">${concFmt(e.valor)}</td></tr>`).join('')}
+      </tbody></table>` : '<p class="conc-sub">Nenhuma.</p>';
+  }
+  html += `</div>`;
+
+  // Processos
+  html += `<div class="card"><h2>Processos do razão (${res.P.length})</h2>
+    <label class="conc-check"><input type="checkbox" onchange="this.closest('.card').classList.toggle('conc-so-pend', this.checked)"> Mostrar só pendências</label>
+    <table class="conc-table"><thead><tr><th>Nº pagamento</th><th>Data</th><th>Histórico</th><th>Lanç.</th><th class="num">Total</th><th>Situação</th><th>Correspondência em PAGAMENTOS</th></tr></thead><tbody>
+    ${res.P.slice().sort((a, b) => a.data.localeCompare(b.data) || a.num.localeCompare(b.num)).map(p => `
+      <tr class="${p.status === 'ok' || p.status === 'grupo' ? 'conc-linha-ok' : ''}">
+        <td><b>${concEsc(p.num)}</b>${p.comprovante ? `<div class="conc-sub">Compr. ${concEsc(p.comprovante)}</div>` : ''}</td>
+        <td>${concDataBR(p.data)}</td>
+        <td class="conc-hist">${concEsc(p.hist || '—')}<div class="conc-sub">Reg. ${concEsc(p.registros.join(', '))}</div></td>
+        <td><details><summary>${p.lancamentos.length}</summary>${p.lancamentos.map(l => `<div class="conc-sub">${concEsc(l.lanc)} · ${concDataBR(l.data)} · ${concEsc(l.reg)} · ${l.deb ? 'D ' + concFmt(l.deb) : 'C ' + concFmt(l.cred)}</div>`).join('')}</details></td>
+        <td class="num">${concFmt(p.valor)}</td>
+        <td>${concBadge(p.status)}${p.obs ? `<div class="conc-sub">${concEsc(p.obs)}</div>` : ''}</td>
+        <td>${concDescrPar(p.par, 'E')}</td>
+      </tr>`).join('')}
+    </tbody></table></div>`;
+
+  // Planilha
+  html += `<div class="card"><h2>Linhas de PAGAMENTOS na planilha (${res.E.length})</h2>
+    <label class="conc-check"><input type="checkbox" onchange="this.closest('.card').classList.toggle('conc-so-pend', this.checked)"> Mostrar só pendências</label>
+    <table class="conc-table"><thead><tr><th>Linha</th><th>Data</th><th>Histórico</th><th class="num">Valor</th><th>Situação</th><th>Correspondência no razão</th></tr></thead><tbody>
+    ${res.E.map(e => `
+      <tr class="${['ok', 'grupo', 'semnumero'].includes(e.status) ? 'conc-linha-ok' : ''}">
+        <td>${e.linha}</td><td>${concDataBR(e.data)}</td><td class="conc-hist">${concEsc(e.hist)}</td>
+        <td class="num">${concFmt(e.valor)}</td>
+        <td>${concBadge(e.status)}${e.obs ? `<div class="conc-sub">${concEsc(e.obs)}</div>` : ''}</td>
+        <td>${e.status === 'semnumero'
+          ? e.outros.map(o => `<div class="conc-sub">${concEsc(o.lanc)} · ${concDataBR(o.data)} · ${concEsc(o.hist)} · <b>${concFmt(o.valor)}</b></div>`).join('')
+          : concDescrPar(e.par, 'P')}</td>
+      </tr>`).join('')}
+    </tbody></table></div>`;
+
+  // Arrecadação
+  const temRec = res.arrecadacao.some(a => a.planilha != null);
+  html += `<div class="card"><h2>Arrecadação diária (registro ${concEsc(document.getElementById('conc-reg-arrecadacao').value)}: débito − crédito)</h2>
+    <table class="conc-table"><thead><tr><th>Data</th><th class="num">Débito</th><th class="num">Crédito</th><th class="num">Arrecadação</th>
+      ${temRec ? '<th class="num">Recebimento anuidades (planilha)</th><th class="num">Diferença</th>' : ''}</tr></thead><tbody>
+    ${res.arrecadacao.map(a => `<tr class="${a.dif ? 'conc-tr-falta' : ''}"><td>${concDataBR(a.data)}</td><td class="num">${concFmt(a.deb)}</td>
+      <td class="num">${concFmt(a.cred)}</td><td class="num"><b>${concFmt(a.valor)}</b></td>
+      ${temRec ? `<td class="num">${concFmt(a.planilha)}</td><td class="num">${a.dif ? '<b>' + concFmt(a.dif) + '</b>' : '✔'}</td>` : ''}</tr>`).join('')}
+    <tr class="conc-total"><td>Total</td><td class="num">${concFmt(res.arrecadacao.reduce((s, a) => s + a.deb, 0))}</td>
+      <td class="num">${concFmt(res.arrecadacao.reduce((s, a) => s + a.cred, 0))}</td><td class="num">${concFmt(t.somaArr)}</td>
+      ${temRec ? `<td class="num">${concFmt(t.somaRec)}</td><td class="num">${concFmt(t.somaRec - t.somaArr)}</td>` : ''}</tr>
+    </tbody></table></div>`;
+
+  // Outros lançamentos
+  html += `<div class="card"><h2>Outros lançamentos do razão (sem nº de pagamento, fora da arrecadação): ${res.outros.length}</h2>
+    <details><summary>Ver lista (informativo)</summary>
+    <table class="conc-table"><thead><tr><th>Data</th><th>Lançamento</th><th>Reg.</th><th>Histórico</th><th class="num">Débito</th><th class="num">Crédito</th></tr></thead><tbody>
+    ${res.outros.map(o => `<tr><td>${concDataBR(o.data)}</td><td>${concEsc(o.lanc)}</td><td>${concEsc(o.reg)}</td><td class="conc-hist">${concEsc(o.hist)}</td>
+      <td class="num">${o.deb ? concFmt(o.deb) : ''}</td><td class="num">${o.cred ? concFmt(o.cred) : ''}</td></tr>`).join('')}
+    </tbody></table></details></div>`;
+
+  document.getElementById('conc-result').innerHTML = html;
+}
+
+// ── Exportação XLSX ────────────────────────────────────────────────────────
+function concExportar() {
+  const res = concUltimoResultado;
+  if (!res) return;
+  const v = c => c == null ? null : c / 100;
+  const st = s => (CONC_STATUS[s] || { txt: s }).txt;
+  const wb = XLSX.utils.book_new();
+  const t = res.totais;
+
+  const resumo = [
+    ['Comparação', 'Razão', 'Planilha', 'Diferença (planilha − razão)'],
+    ['Σ processos × Σ PAGAMENTOS', v(t.somaP), v(t.somaE), v(t.somaE - t.somaP)],
+  ];
+  if (t.somaRec != null) resumo.push(['Σ arrecadação × RECEBIMENTO ANUIDADES', v(t.somaArr), v(t.somaRec), v(t.somaRec - t.somaArr)]);
+  resumo.push(['Arrecadação + processos × saldo de PAGAMENTOS', v(t.somaArr + t.somaP), v(t.saldoPag), v(t.saldoPag - t.somaArr - t.somaP)]);
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(resumo), 'Resumo');
+
+  const proc = [['Nº pagamento', 'Data', 'Histórico', 'Registros', 'Nº lançamentos', 'Total', 'Situação', 'Observação', 'Linhas planilha', 'Valor planilha']];
+  res.P.forEach(p => proc.push([p.num, concDataBR(p.data), p.hist, p.registros.join(', '), p.lancamentos.length, v(p.valor),
+    st(p.status), p.obs, p.par.map(e => e.linha).join(', '), v(p.par.reduce((s, e) => s + e.valor, 0)) || null]));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(proc), 'Processos');
+
+  const pag = [['Linha', 'Data', 'Histórico', 'Valor', 'Situação', 'Observação', 'Nº pagamento(s)', 'Valor razão']];
+  res.E.forEach(e => pag.push([e.linha, concDataBR(e.data), e.hist, v(e.valor), st(e.status), e.obs,
+    e.status === 'semnumero' ? e.outros.map(o => o.lanc).join(', ') : e.par.map(p => p.num).join(', '),
+    e.status === 'semnumero' ? v(e.outros.reduce((s, o) => s + o.valor, 0)) : (v(e.par.reduce((s, p) => s + p.valor, 0)) || null)]));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(pag), 'Pagamentos planilha');
+
+  const arr = [['Data', 'Débito', 'Crédito', 'Arrecadação', 'Recebimento planilha', 'Diferença']];
+  res.arrecadacao.forEach(a => arr.push([concDataBR(a.data), v(a.deb), v(a.cred), v(a.valor), v(a.planilha), v(a.dif)]));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(arr), 'Arrecadação');
+
+  const out = [['Data', 'Lançamento', 'Registro', 'Histórico', 'Débito', 'Crédito']];
+  res.outros.forEach(o => out.push([concDataBR(o.data), o.lanc, o.reg, o.hist, v(o.deb), v(o.cred)]));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(out), 'Outros lançamentos');
+
+  XLSX.writeFile(wb, 'conciliacao_pagamentos.xlsx');
+}
+
+async function runConciliacao() {
+  const fRazao = document.getElementById('conc-razao-file').files[0];
+  const fFluxo = document.getElementById('conc-fluxo-file').files[0];
+  const btn = document.getElementById('conc-btn');
+  document.getElementById('conc-download').innerHTML = '';
+  if (!fRazao || !fFluxo) {
+    setStatus('conc', 'error', 'Selecione o razão (.csv) e a planilha de fluxo de caixa (.xlsx).');
+    return;
+  }
+  if (typeof XLSX === 'undefined') {
+    setStatus('conc', 'error', 'Biblioteca SheetJS (vendor/js/xlsx.full.min.js) não carregada.');
+    return;
+  }
+  btn.disabled = true;
+  try {
+    setStatus('conc', 'info', 'Lendo arquivos...');
+    const reg = document.getElementById('conc-reg-arrecadacao').value.trim() || '51.001';
+    const tol = Math.round((parseFloat(String(document.getElementById('conc-tolerancia').value).replace(',', '.')) || 0) * 100);
+    const razao = concLerRazao(concDecodificar(await fRazao.arrayBuffer()), reg);
+    if (!razao.processos.length && !razao.arrecadacao.length) {
+      throw new Error('Razão: nenhum lançamento com "N° Pagamento" nem do registro ' + reg + ' foi encontrado.');
+    }
+    const fluxo = concLerFluxo(await fFluxo.arrayBuffer(), fFluxo.name);
+    const res = concConciliar(razao, fluxo, tol);
+    concUltimoResultado = res;
+    concRender(res);
+
+    const pend = res.P.filter(p => p.status === 'faltaplanilha' || p.status === 'divergente').length
+      + res.E.filter(e => e.status === 'faltarazao').length;
+    setStatus('conc', pend ? 'info' : 'ok',
+      `${res.P.length} processos e ${res.arrecadacao.length} dias de arrecadação lidos do razão; ` +
+      `${res.E.length} linhas em PAGAMENTOS. ` + (pend ? `${pend} pendência(s) apontada(s) abaixo.` : 'Sem pendências.'));
+    document.getElementById('conc-download').innerHTML =
+      '<a href="#" class="download-link" onclick="concExportar(); return false;">⬇ Baixar resultado (.xlsx)</a>';
+  } catch (e) {
+    console.error(e);
+    document.getElementById('conc-result').innerHTML = '';
+    setStatus('conc', 'error', 'Erro: ' + e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
 </script>
 </body>
 </html>
