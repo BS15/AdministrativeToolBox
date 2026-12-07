@@ -41,6 +41,7 @@ O que faz:
 - Soma, por **nº de pagamento** (`N° Pagamento: 2026PG02184` no histórico), o valor total de cada processo (crédito − débito na conta bancária).
 - Para o registro contábil **51.001** (configurável), calcula a arrecadação de cada dia: débito − crédito. Se a planilha tiver a seção `RECEBIMENTO ANUIDADES`, confere dia a dia.
 - Procura, para cada processo, a linha correspondente em `PAGAMENTOS`: valor exato; vários processos somados numa linha; um processo dividido em várias linhas (mesmo fornecedor); valor próximo (tolerância configurável, apontado como divergente); linhas que batem com lançamentos sem nº de pagamento (ex.: suprimento de fundos).
+- **Suprimento de fundos** é regra especial, fora da soma por nº de pagamento: a soma dos lançamentos do razão com "suprimento de fundos" no histórico deve bater com a soma das linhas de PAGAMENTOS que começam com "SUPRIMENTO(S)" (ex.: `SUPRIMENTOS MÊS`).
 - Aponta o que não encaixa e compara os totais: Σ processos × Σ PAGAMENTOS e Σ arrecadação × recebimentos.
 - Para linhas de PAGAMENTOS sem processo no razão (em geral pagamentos devolvidos), procura um crédito de mesmo valor em `REEMBOLSOS E DEPÓSITOS EM GERAL`, até 31 dias depois, e mostra a devolução encontrada.
 
