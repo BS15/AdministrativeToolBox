@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import zipfile
+import zlib
 from pathlib import Path
 
 from lxml import etree
@@ -36,8 +37,12 @@ def ler_zip(origem, nome: str) -> list[EventoParaEnvio]:
         for info in sorted(infos, key=lambda i: i.filename):
             if info.file_size > LIMITE_ARQUIVO:
                 raise ValueError(f"{nome}!{info.filename}: arquivo grande demais para um evento.")
-            with arquivo_zip.open(info) as arquivo:
-                conteudo = arquivo.read(LIMITE_ARQUIVO + 1)  # não confia no tamanho declarado
+            try:
+                with arquivo_zip.open(info) as arquivo:
+                    conteudo = arquivo.read(LIMITE_ARQUIVO + 1)  # não confia no tamanho declarado
+            except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, NotImplementedError) as exc:
+                # CRC errado, dados truncados, ZIP com senha ou compressão não suportada.
+                raise ValueError(f"{nome}!{info.filename}: não foi possível ler ({exc}).") from exc
             if len(conteudo) > LIMITE_ARQUIVO:
                 raise ValueError(f"{nome}!{info.filename}: arquivo grande demais para um evento.")
             eventos.append(EventoParaEnvio(conteudo, f"{nome}!{info.filename}"))

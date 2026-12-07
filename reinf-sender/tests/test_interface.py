@@ -20,22 +20,23 @@ def servidor(tmp_path):
     linha = threading.Thread(target=srv.serve_forever, daemon=True)
     linha.start()
     yield estado
+    estado.encerrar.set()
     srv.shutdown()
     srv.server_close()
     estado.registro.fechar()
 
 
-def _req(estado, metodo, caminho, corpo=None, *, cookie=True, host=None, origem=True, marcador=True):
+def _req(estado, metodo, caminho, corpo=None, *, cookie=True, host=None, origem=True, marcador=True, chave=None):
     conexao = http.client.HTTPConnection(interface.HOST, estado.porta, timeout=10)
     cabecalhos = {"Host": host or f"{interface.HOST}:{estado.porta}"}
     if cookie:
         cabecalhos["Cookie"] = f"reinf_sessao={estado.cookie}"
+    if marcador and caminho.startswith("/api/"):
+        cabecalhos["X-Reinf-Sender"] = chave if chave is not None else estado.chave_api
     if metodo == "POST":
         cabecalhos["Content-Type"] = "application/json"
         if origem:
             cabecalhos["Origin"] = estado.origem
-        if marcador:
-            cabecalhos["X-Reinf-Sender"] = "1"
     dados = json.dumps(corpo or {}).encode() if metodo == "POST" else None
     conexao.request(metodo, caminho, body=dados, headers=cabecalhos)
     resposta = conexao.getresponse()
@@ -63,6 +64,17 @@ def test_entrada_troca_token_por_cookie(servidor):
     assert resposta.status == 303
     cookie = resposta.getheader("Set-Cookie")
     assert servidor.cookie in cookie and "HttpOnly" in cookie and "SameSite=Strict" in cookie
+    assert resposta.getheader("Location") == f"/#{servidor.chave_api}"
+
+
+def test_cookie_sozinho_nao_basta(servidor):
+    # Cookies não separam portas: outro programa em 127.0.0.1 pode recebê-lo. Sem a chave, nada feito,
+    # mesmo forjando Origin fora do navegador.
+    assert _req(servidor, "GET", "/api/estado", marcador=False)[0].status == 403
+    assert _req(servidor, "GET", "/api/lotes", chave="1")[0].status == 403
+    assert _req(servidor, "POST", "/api/esquecer", chave="1")[0].status == 403
+    assert _req(servidor, "POST", "/api/esquecer", chave="")[0].status == 403
+    assert _req(servidor, "GET", "/api/estado")[0].status == 200
 
 
 def test_sem_cookie_nao_entra(servidor):
@@ -93,7 +105,7 @@ def test_corpo_grande_demais(servidor):
     conexao.putrequest("POST", "/api/validar", skip_host=True)
     for nome, valor in {
         "Host": f"{interface.HOST}:{servidor.porta}", "Cookie": f"reinf_sessao={servidor.cookie}",
-        "Origin": servidor.origem, "X-Reinf-Sender": "1", "Content-Type": "application/json",
+        "Origin": servidor.origem, "X-Reinf-Sender": servidor.chave_api, "Content-Type": "application/json",
         "Content-Length": str(interface.LIMITE_CORPO + 1),
     }.items():
         conexao.putheader(nome, valor)
@@ -139,9 +151,50 @@ def test_certificado_esquecido_por_inatividade(servidor, certificado, monkeypatc
     assert json.loads(corpo)["certificado"] is None
 
 
+def test_vigia_esquece_certificado_sem_nenhuma_requisicao(tmp_path, certificado):
+    estado = interface.Estado(tmp_path)
+    estado.certificado = certificado
+    estado.ultimo_uso -= interface.INATIVIDADE_SEGUNDOS + 1
+    linha = threading.Thread(target=estado.vigiar_inatividade, args=(0.01,), daemon=True)
+    linha.start()
+    for _ in range(200):
+        if estado.certificado is None:
+            break
+        threading.Event().wait(0.01)
+    estado.encerrar.set()
+    linha.join(2)
+    estado.registro.fechar()
+    assert estado.certificado is None
+
+
+def test_porta_exclusiva(servidor):
+    import socket
+
+    outro = socket.socket()
+    outro.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        with pytest.raises(OSError):
+            outro.bind((interface.HOST, servidor.porta))
+    finally:
+        outro.close()
+
+
 def test_zip_invalido(servidor, certificado):
     servidor.certificado = certificado
     resposta, corpo = _req(
         servidor, "POST", "/api/validar", {"zip": base64.b64encode(b"nao zip").decode(), "ambiente": 2}
     )
     assert resposta.status == 400 and "ZIP" in json.loads(corpo)["erro"]
+
+
+def test_zip_com_entrada_corrompida(servidor, certificado):
+    servidor.certificado = certificado
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as arquivo:
+        arquivo.writestr("e.xml", b"<a/>" + b" " * 1000)
+    dados = bytearray(buffer.getvalue())
+    dados[dados.find(b"PK\x01\x02") + 16] ^= 0xFF  # CRC errado no diretório central
+    resposta, corpo = _req(
+        servidor, "POST", "/api/validar", {"zip": base64.b64encode(bytes(dados)).decode(), "ambiente": 2}
+    )
+    assert resposta.status == 400 and "e.xml" in json.loads(corpo)["erro"]

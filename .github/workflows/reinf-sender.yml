@@ -58,6 +58,10 @@ jobs:
     name: Gerar reinf-sender.exe
     needs: [testes, seguranca]
     runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write      # só para a atestação de proveniência (Sigstore), abaixo
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -78,6 +82,11 @@ jobs:
           "$hash  reinf-sender.exe" | Out-File -Encoding ascii dist/reinf-sender.exe.sha256
           Get-Content dist/reinf-sender.exe.sha256
           "### reinf-sender.exe`n`nSHA-256: ``$hash```n`nCommit: ``${{ github.sha }}``" >> $env:GITHUB_STEP_SUMMARY
+      - name: Atestação de proveniência (prova de que o .exe saiu deste workflow e deste commit)
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: reinf-sender/dist/reinf-sender.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: reinf-sender-windows
@@ -98,6 +107,16 @@ jobs:
         with:
           name: reinf-sender-windows
           path: dist
+      - name: Conferir que a tag aponta para um commit da main
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          situacao=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)
+          if [ "$situacao" != "identical" ] && [ "$situacao" != "behind" ]; then
+            echo "::error::A tag $GITHUB_REF_NAME aponta para um commit fora da main ($situacao). Release recusada."
+            exit 1
+          fi
       - name: Criar release com o .exe e o SHA-256
         working-directory: .
         env:
@@ -105,4 +124,4 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" dist/reinf-sender.exe dist/reinf-sender.exe.sha256 \
             --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
-            --notes "Executável gerado pelo workflow a partir do commit $GITHUB_SHA. Confira o SHA-256 antes de usar."
+            --notes "Executável gerado pelo workflow a partir do commit $GITHUB_SHA. Confira o SHA-256 e a atestação antes de usar: gh attestation verify reinf-sender.exe --repo $GITHUB_REPOSITORY"

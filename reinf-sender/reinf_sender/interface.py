@@ -6,17 +6,23 @@ acessível pela rede. Proteções:
 
 - endereço de escuta 127.0.0.1 (nunca 0.0.0.0); cabeçalho ``Host`` conferido
   (bloqueia DNS rebinding);
-- sessão: o navegador entra por um link com token aleatório de uso único,
-  trocado por um cookie ``HttpOnly; SameSite=Strict``; toda chamada à API exige
-  o cookie;
-- chamadas que alteram algo exigem POST com o cabeçalho ``X-Reinf-Sender`` e
-  ``Origin`` igual ao próprio endereço (outro site aberto no navegador não
-  consegue chamar a API);
+- porta aberta em modo exclusivo (Windows: ``SO_EXCLUSIVEADDRUSE``), para
+  nenhum outro processo se ligar à mesma porta e interceptar o navegador;
+- sessão: o navegador entra por um link com token aleatório (256 bits), trocado
+  por um cookie ``HttpOnly; SameSite=Strict`` e por uma chave de API entregue no
+  fragmento da URL (``/#chave``), que a página guarda no ``sessionStorage``.
+  Cookies não separam portas (RFC 6265, 8.5): outro programa escutando em
+  127.0.0.1 numa outra porta poderia receber o cookie. Por isso toda chamada à
+  API exige também a chave no cabeçalho ``X-Reinf-Sender``, que fica isolada
+  na origem exata (esquema, host e porta) desta interface;
+- chamadas que alteram algo exigem POST com ``Origin`` igual ao próprio
+  endereço (outro site aberto no navegador não consegue chamar a API);
 - ``Content-Security-Policy`` restrita (sem scripts externos, sem inline,
   sem frames), ``no-store`` e ``nosniff``;
 - corpo das requisições limitado; arquivos estáticos de uma lista fixa;
 - o certificado (.pfx) e a senha ficam só na memória deste processo e são
-  esquecidos ao clicar em "Esquecer", após 30 minutos sem uso, ou ao fechar.
+  esquecidos ao clicar em "Esquecer", após 30 minutos sem uso (verificado a
+  cada 30 segundos por uma linha de execução própria), ou ao fechar.
 """
 
 from __future__ import annotations
@@ -28,6 +34,7 @@ import io
 import json
 import logging
 import secrets
+import socket
 import threading
 import time
 import webbrowser
@@ -47,12 +54,14 @@ HOST = "127.0.0.1"
 LIMITE_CORPO = 40 * 1024 * 1024  # ZIP em base64 + folga
 LIMITE_PFX = 64 * 1024
 INATIVIDADE_SEGUNDOS = 30 * 60
+INTERVALO_VIGIA_SEGUNDOS = 30
 CONFIRMACAO_PRODUCAO = "PRODUCAO"
 ESTATICOS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/estilo.css": ("estilo.css", "text/css; charset=utf-8"),
 }
+MENSAGEM_SEM_CHAVE = "Sessão inválida nesta aba. Abra o reinf-sender pelo link mostrado na janela do programa."
 CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
     "form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
@@ -71,6 +80,8 @@ class Estado:
     def __init__(self, pasta_dados: str | Path | None, ca_bundle: str | None = None):
         self.token_entrada = secrets.token_urlsafe(32)
         self.cookie = secrets.token_urlsafe(32)
+        self.chave_api = secrets.token_urlsafe(32)
+        self.encerrar = threading.Event()
         self.caminho_registro = registro.caminho_padrao(pasta_dados)
         self.registro = registro.Registro(self.caminho_registro)
         self.ca_bundle = ca_bundle
@@ -86,6 +97,13 @@ class Estado:
     def esquecer_se_ocioso(self) -> None:
         if self.certificado and time.monotonic() - self.ultimo_uso > INATIVIDADE_SEGUNDOS:
             self.certificado = None
+            logger.info("Certificado esquecido após %s minutos sem uso.", INATIVIDADE_SEGUNDOS // 60)
+
+    def vigiar_inatividade(self, intervalo: float = INTERVALO_VIGIA_SEGUNDOS) -> None:
+        """Esquece o certificado ocioso mesmo que ninguém mais use a interface."""
+        while not self.encerrar.wait(intervalo):
+            with self.trava:
+                self.esquecer_se_ocioso()
 
     def cliente(self, ambiente: int) -> ReinfCliente:
         if self.certificado is None:
@@ -242,6 +260,9 @@ def criar_handler(estado: Estado):
                     return True
             return False
 
+        def _chave_api_valida(self) -> bool:
+            return secrets.compare_digest(self.headers.get("X-Reinf-Sender", ""), estado.chave_api)
+
         # -------------------------------------------------------------- GET
         def do_GET(self):
             if not self._host_valido():
@@ -252,7 +273,9 @@ def criar_handler(estado: Estado):
                 if not secrets.compare_digest(token, estado.token_entrada):
                     return self._responder(HTTPStatus.FORBIDDEN, "Link inválido.".encode(), "text/plain; charset=utf-8")
                 cookie = f"reinf_sessao={estado.cookie}; HttpOnly; SameSite=Strict; Path=/"
-                return self._responder(HTTPStatus.SEE_OTHER, b"", "text/plain", {"Location": "/", "Set-Cookie": cookie})
+                # A chave de API vai no fragmento: não é enviada ao servidor de novo nem a outras portas.
+                extras = {"Location": f"/#{estado.chave_api}", "Set-Cookie": cookie}
+                return self._responder(HTTPStatus.SEE_OTHER, b"", "text/plain", extras)
             if not self._sessao_valida():
                 mensagem = "Sessão inválida. Feche esta aba e abra o reinf-sender de novo.".encode()
                 return self._responder(HTTPStatus.UNAUTHORIZED, mensagem, "text/plain; charset=utf-8")
@@ -261,6 +284,8 @@ def criar_handler(estado: Estado):
                 corpo = resources.files("reinf_sender").joinpath("web", arquivo).read_bytes()
                 return self._responder(HTTPStatus.OK, corpo, tipo)
             if url.path in ROTAS_LEITURA:
+                if not self._chave_api_valida():
+                    return self._json(HTTPStatus.FORBIDDEN, {"erro": MENSAGEM_SEM_CHAVE})
                 dados = {chave: valores[0] for chave, valores in parse_qs(url.query).items()}
                 return self._executar(url.path, dados)
             return self._responder(HTTPStatus.NOT_FOUND, b"", "text/plain")
@@ -271,8 +296,8 @@ def criar_handler(estado: Estado):
                 return self._responder(HTTPStatus.MISDIRECTED_REQUEST, b"", "text/plain")
             if not self._sessao_valida():
                 return self._json(HTTPStatus.UNAUTHORIZED, {"erro": "Sessão inválida."})
-            if self.headers.get("X-Reinf-Sender") != "1" or self.headers.get("Origin") != estado.origem:
-                return self._json(HTTPStatus.FORBIDDEN, {"erro": "Origem não permitida."})
+            if not self._chave_api_valida() or self.headers.get("Origin") != estado.origem:
+                return self._json(HTTPStatus.FORBIDDEN, {"erro": MENSAGEM_SEM_CHAVE})
             caminho = urlsplit(self.path).path
             if caminho not in ROTAS:
                 return self._json(HTTPStatus.NOT_FOUND, {"erro": "Rota inexistente."})
@@ -314,11 +339,28 @@ def criar_handler(estado: Estado):
     return Handler
 
 
-def criar_servidor(pasta_dados=None, ca_bundle=None) -> tuple[http.server.ThreadingHTTPServer, Estado]:
+class ServidorLocal(http.server.ThreadingHTTPServer):
+    """Servidor só de loopback, com a porta em uso exclusivo.
+
+    ``HTTPServer`` liga ``SO_REUSEADDR`` por padrão; no Windows isso não protege a
+    porta. ``SO_EXCLUSIVEADDRUSE`` impede que outro processo se ligue a ela.
+    """
+
+    allow_reuse_address = False
+    daemon_threads = True
+
+    def server_bind(self):
+        exclusivo = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if exclusivo is not None:
+            self.socket.setsockopt(socket.SOL_SOCKET, exclusivo, 1)
+        super().server_bind()
+
+
+def criar_servidor(pasta_dados=None, ca_bundle=None) -> tuple[ServidorLocal, Estado]:
     estado = Estado(pasta_dados, ca_bundle)
-    servidor = http.server.ThreadingHTTPServer((HOST, 0), criar_handler(estado))
-    servidor.daemon_threads = True
+    servidor = ServidorLocal((HOST, 0), criar_handler(estado))
     estado.porta = servidor.server_address[1]
+    threading.Thread(target=estado.vigiar_inatividade, name="vigia-certificado", daemon=True).start()
     return servidor, estado
 
 
@@ -341,6 +383,7 @@ def iniciar(pasta_dados=None, abrir_navegador: bool = True) -> None:
     except KeyboardInterrupt:
         pass
     finally:
+        estado.encerrar.set()
         estado.certificado = None
         servidor.server_close()
         estado.registro.fechar()

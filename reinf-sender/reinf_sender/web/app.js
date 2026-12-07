@@ -4,6 +4,15 @@
 
 const $ = (id) => document.getElementById(id);
 
+// Chave de API entregue pelo link de entrada no fragmento da URL (/#chave). Fica no
+// sessionStorage desta aba, que é isolado pela origem exata (inclui a porta), ao
+// contrário do cookie. O fragmento é apagado da barra de endereço em seguida.
+const CHAVE_SESSAO = "reinf-sender-chave";
+if (location.hash.length > 1) {
+  sessionStorage.setItem(CHAVE_SESSAO, location.hash.slice(1));
+  history.replaceState(null, "", location.pathname);
+}
+
 function el(tag, texto, classe) {
   const e = document.createElement(tag);
   if (texto !== undefined && texto !== null) e.textContent = String(texto);
@@ -20,7 +29,7 @@ function aviso(texto) {
 }
 
 async function api(caminho, dados, metodo = "POST") {
-  const opcoes = { method: metodo, credentials: "same-origin", headers: { "X-Reinf-Sender": "1" } };
+  const opcoes = { method: metodo, credentials: "same-origin", headers: { "X-Reinf-Sender": sessionStorage.getItem(CHAVE_SESSAO) || "" } };
   if (metodo === "POST") {
     opcoes.headers["Content-Type"] = "application/json";
     opcoes.body = JSON.stringify(dados || {});
