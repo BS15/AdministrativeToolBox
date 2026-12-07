@@ -1,0 +1,4 @@
+-r requirements.txt
+pytest>=8.0.0
+# Verificação independente da assinatura XMLDSig nos testes
+signxml>=4.0.0

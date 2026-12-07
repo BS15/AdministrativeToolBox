@@ -25,6 +25,11 @@ Este repositorio roda 100% no navegador. As entradas HTML ficam na raiz do proje
 | Diarias Lote -> SCD PDF | CSV de diarias | ZIP com PDFs SCD |
 | Diaria Individual -> SCD PDF | Formulario web | PDF SCD |
 | Boletos PDF -> CSV | PDF com um boleto por pagina | CSV com codigos extraidos e status por pagina |
+| EFD-Reinf -> Receita (`reinf-sender/`, Python) | ZIP gerado pelo EFD-Reinf | Lotes assinados enviados, protocolos e recibos |
+
+## Envio a Receita (reinf-sender)
+
+O envio dos XMLs da EFD-Reinf a Receita precisa de certificado A1 e conexao mTLS, o que o navegador nao faz. Para isso existe a ferramenta de linha de comando em `reinf-sender/` (Python 3.11+); ver [reinf-sender/README.md](reinf-sender/README.md). As paginas HTML continuam funcionando sem Python.
 
 ## Como usar
 

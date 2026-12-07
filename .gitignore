@@ -33,3 +33,9 @@ web/vendor/pyodide/
 # Secrets / env files
 .env
 *.env
+
+# EFD-Reinf sender: certificates and local receipt registry (fiscal data)
+*.pfx
+*.p12
+*.pem
+reinf-registro.sqlite3
