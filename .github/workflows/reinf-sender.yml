@@ -1,0 +1,108 @@
+# Testes, verificações de segurança e geração do reinf-sender.exe.
+# O .exe sai como artefato do workflow (com SHA-256) e, numa tag reinf-sender-v*, como release.
+name: reinf-sender
+
+on:
+  push:
+    branches: [main]
+    paths: ["reinf-sender/**", ".github/workflows/reinf-sender.yml"]
+    tags: ["reinf-sender-v*"]
+  pull_request:
+    paths: ["reinf-sender/**", ".github/workflows/reinf-sender.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: reinf-sender
+
+jobs:
+  testes:
+    name: Testes (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+
+  seguranca:
+    name: Verificações de segurança
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install pip-audit bandit ruff
+      - name: Lint com regras de segurança (ruff)
+        run: ruff check .
+      - name: Vulnerabilidades conhecidas nas dependências do executável (pip-audit)
+        run: pip-audit --require-hashes --disable-pip -r empacotar/requirements-build.lock
+      - name: Análise estática do código (bandit)
+        run: bandit -r reinf_sender -ll
+
+  executavel:
+    name: Gerar reinf-sender.exe
+    needs: [testes, seguranca]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Instalar dependências fixadas por hash
+        run: python -m pip install --require-hashes --no-deps -r empacotar/requirements-build.lock
+      - name: Empacotar
+        run: python -m PyInstaller --clean --noconfirm empacotar/reinf-sender.spec
+      - name: Teste de fumaça do .exe
+        run: python empacotar/teste_fumaca.py dist/reinf-sender.exe
+      - name: SHA-256
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash dist/reinf-sender.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  reinf-sender.exe" | Out-File -Encoding ascii dist/reinf-sender.exe.sha256
+          Get-Content dist/reinf-sender.exe.sha256
+          "### reinf-sender.exe`n`nSHA-256: ``$hash```n`nCommit: ``${{ github.sha }}``" >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reinf-sender-windows
+          path: |
+            reinf-sender/dist/reinf-sender.exe
+            reinf-sender/dist/reinf-sender.exe.sha256
+          if-no-files-found: error
+
+  release:
+    name: Publicar release
+    if: startsWith(github.ref, 'refs/tags/reinf-sender-v')
+    needs: [executavel]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: reinf-sender-windows
+          path: dist
+      - name: Criar release com o .exe e o SHA-256
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/reinf-sender.exe dist/reinf-sender.exe.sha256 \
+            --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
+            --notes "Executável gerado pelo workflow a partir do commit $GITHUB_SHA. Confira o SHA-256 antes de usar."

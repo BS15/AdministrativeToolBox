@@ -10,6 +10,8 @@ from lxml import etree
 from .transmissao import EventoParaEnvio
 
 LIMITE_ARQUIVO = 5 * 1024 * 1024  # um evento não passa disso; protege contra ZIP malicioso
+LIMITE_ARQUIVOS_ZIP = 5000
+LIMITE_TOTAL_ZIP = 200 * 1024 * 1024
 
 # Ordem de envio. Cada etapa só deve ir depois que a anterior for aceita:
 # 0 = tabelas (R-1000, R-1050, R-1070), 1 = eventos periódicos, 2 = fechamentos (R-2099, R-4099).
@@ -18,15 +20,27 @@ ELEMENTOS_FECHAMENTO = {"evtFechaEvPer", "evtFech"}
 NOMES_ETAPA = {0: "tabelas (R-1000/R-1050/R-1070)", 1: "eventos periódicos", 2: "fechamentos (R-2099/R-4099)"}
 
 
-def _do_zip(caminho: Path) -> list[EventoParaEnvio]:
+def ler_zip(origem, nome: str) -> list[EventoParaEnvio]:
+    """Lê os .xml de um ZIP (caminho ou arquivo aberto), com limites contra ZIP malicioso."""
     eventos = []
-    with zipfile.ZipFile(caminho) as arquivo_zip:
-        for info in sorted(arquivo_zip.infolist(), key=lambda i: i.filename):
-            if info.is_dir() or not info.filename.lower().endswith(".xml"):
-                continue
+    try:
+        arquivo_zip = zipfile.ZipFile(origem)
+    except zipfile.BadZipFile as exc:
+        raise ValueError(f"{nome}: não é um arquivo ZIP válido.") from exc
+    with arquivo_zip:
+        infos = [i for i in arquivo_zip.infolist() if not i.is_dir() and i.filename.lower().endswith(".xml")]
+        if len(infos) > LIMITE_ARQUIVOS_ZIP:
+            raise ValueError(f"{nome}: arquivos demais no ZIP ({len(infos)}).")
+        if sum(i.file_size for i in infos) > LIMITE_TOTAL_ZIP:
+            raise ValueError(f"{nome}: conteúdo descompactado grande demais.")
+        for info in sorted(infos, key=lambda i: i.filename):
             if info.file_size > LIMITE_ARQUIVO:
-                raise ValueError(f"{caminho.name}!{info.filename}: arquivo grande demais para um evento.")
-            eventos.append(EventoParaEnvio(arquivo_zip.read(info), f"{caminho.name}!{info.filename}"))
+                raise ValueError(f"{nome}!{info.filename}: arquivo grande demais para um evento.")
+            with arquivo_zip.open(info) as arquivo:
+                conteudo = arquivo.read(LIMITE_ARQUIVO + 1)  # não confia no tamanho declarado
+            if len(conteudo) > LIMITE_ARQUIVO:
+                raise ValueError(f"{nome}!{info.filename}: arquivo grande demais para um evento.")
+            eventos.append(EventoParaEnvio(conteudo, f"{nome}!{info.filename}"))
     return eventos
 
 
@@ -39,7 +53,7 @@ def ler_eventos(caminhos: list[str | Path]) -> list[EventoParaEnvio]:
             for arquivo in sorted(caminho.glob("*.xml")):
                 eventos.append(EventoParaEnvio(arquivo.read_bytes(), arquivo.name))
         elif caminho.suffix.lower() == ".zip":
-            eventos.extend(_do_zip(caminho))
+            eventos.extend(ler_zip(caminho, caminho.name))
         elif caminho.suffix.lower() == ".xml":
             eventos.append(EventoParaEnvio(caminho.read_bytes(), caminho.name))
         else:

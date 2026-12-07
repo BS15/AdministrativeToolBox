@@ -58,5 +58,6 @@ def test_xsd_recusa_namespace_antigo_de_evento():
 
 
 def test_tipo_do_evento_pelo_namespace():
-    assert esquemas.tipo_do_namespace("http://www.reinf.esocial.gov.br/schemas/evt4099FechamentoDirf/v2_01_02") == "R-4099"
+    ns = "http://www.reinf.esocial.gov.br/schemas/evt4099FechamentoDirf/v2_01_02"
+    assert esquemas.tipo_do_namespace(ns) == "R-4099"
     assert esquemas.tipo_do_namespace(NS_ENVIO_LOTE) == ""

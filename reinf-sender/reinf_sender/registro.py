@@ -9,12 +9,30 @@ Nada é apagado. Guarde uma cópia de segurança deste arquivo.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
 ARQUIVO_PADRAO = "reinf-registro.sqlite3"
+
+
+def pasta_dados_padrao() -> Path:
+    """Pasta de dados do usuário: ``%LOCALAPPDATA%\\reinf-sender`` no Windows (sem exigir admin).
+
+    ``REINF_PASTA_DADOS`` substitui o padrão.
+    """
+    if os.environ.get("REINF_PASTA_DADOS"):
+        return Path(os.environ["REINF_PASTA_DADOS"])
+    base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), ".local", "share")
+    return Path(base) / "reinf-sender"
+
+
+def caminho_padrao(pasta: str | Path | None = None) -> Path:
+    pasta = Path(pasta) if pasta else pasta_dados_padrao()
+    pasta.mkdir(parents=True, exist_ok=True)
+    return pasta / ARQUIVO_PADRAO
 
 # Status do lote
 MONTADO = "MONTADO"
@@ -69,6 +87,23 @@ CREATE INDEX IF NOT EXISTS evento_recibo ON evento (recibo);
 """
 
 
+COLUNAS_LOTE = {
+    "status", "protocolo", "cd_resposta", "desc_resposta", "ocorrencias", "resposta_envio",
+    "resposta_consulta", "enviado_em", "consultado_em", "tentativas_consulta",
+}
+COLUNAS_EVENTO = {
+    "status", "cd_retorno", "desc_retorno", "recibo", "hash", "duplicado", "ocorrencias", "xml_retorno",
+}
+
+
+def _atribuicoes(campos: dict, permitidas: set[str]) -> str:
+    """Trecho ``SET`` só com nomes de coluna da lista fixa; os valores vão sempre como parâmetros."""
+    desconhecidas = set(campos) - permitidas
+    if desconhecidas or not campos:
+        raise ValueError(f"Colunas não permitidas: {sorted(desconhecidas)}")
+    return ", ".join(f"{nome} = ?" for nome in campos)
+
+
 class EventoJaRegistradoError(ValueError):
     """O ``id`` do evento já foi enviado antes: reenviar duplicaria o evento."""
 
@@ -80,7 +115,7 @@ def agora() -> str:
 class Registro:
     def __init__(self, caminho: str | Path = ARQUIVO_PADRAO):
         self.caminho = str(caminho)
-        self.conexao = sqlite3.connect(self.caminho)
+        self.conexao = sqlite3.connect(self.caminho, check_same_thread=False)
         self.conexao.row_factory = sqlite3.Row
         self.conexao.execute("PRAGMA foreign_keys = ON")
         self.conexao.executescript(_ESQUEMA)
@@ -99,11 +134,11 @@ class Registro:
 
     # ----------------------------------------------------------------- escrita
     def ids_ja_registrados(self, ids: list[str]) -> list[str]:
-        if not ids:
-            return []
-        marcadores = ",".join("?" * len(ids))
-        linhas = self.conexao.execute(f"SELECT id_evento FROM evento WHERE id_evento IN ({marcadores})", ids)
-        return [linha["id_evento"] for linha in linhas]
+        return [
+            id_evento
+            for id_evento in ids
+            if self.conexao.execute("SELECT 1 FROM evento WHERE id_evento = ?", (id_evento,)).fetchone()
+        ]
 
     def criar_lote(self, *, ambiente: int, tp_insc: str, nr_insc: str, xml_enviado: str, eventos: list[dict]) -> int:
         """Grava o lote e seus eventos (status MONTADO/PENDENTE) numa transação; devolve o id do lote."""
@@ -120,7 +155,10 @@ class Registro:
                 "INSERT INTO evento (lote_id, id_evento, tipo, status, xml_assinado, referencia_origem) "
                 "VALUES (?,?,?,?,?,?)",
                 [
-                    (lote_id, e["id_evento"], e.get("tipo", ""), PENDENTE, e["xml_assinado"], e.get("referencia_origem", ""))
+                    (
+                        lote_id, e["id_evento"], e.get("tipo", ""), PENDENTE, e["xml_assinado"],
+                        e.get("referencia_origem", ""),
+                    )
                     for e in eventos
                 ],
             )
@@ -129,17 +167,21 @@ class Registro:
     def atualizar_lote(self, lote_id: int, **campos) -> None:
         if "ocorrencias" in campos:
             campos["ocorrencias"] = json.dumps(campos["ocorrencias"], ensure_ascii=False)
-        colunas = ", ".join(f"{nome} = ?" for nome in campos)
+        colunas = _atribuicoes(campos, COLUNAS_LOTE)
         with self.transacao() as conexao:
-            conexao.execute(f"UPDATE lote SET {colunas} WHERE id = ?", (*campos.values(), lote_id))
+            # Nomes de coluna validados contra COLUNAS_LOTE; valores sempre parametrizados.
+            sql = f"UPDATE lote SET {colunas} WHERE id = ?"  # noqa: S608  # nosec B608
+            conexao.execute(sql, (*campos.values(), lote_id))
 
     def atualizar_evento(self, lote_id: int, id_evento: str, **campos) -> bool:
         if "ocorrencias" in campos:
             campos["ocorrencias"] = json.dumps(campos["ocorrencias"], ensure_ascii=False)
-        colunas = ", ".join(f"{nome} = ?" for nome in campos)
+        colunas = _atribuicoes(campos, COLUNAS_EVENTO)
         with self.transacao() as conexao:
+            # Nomes de coluna validados contra COLUNAS_EVENTO; valores sempre parametrizados.
+            sql = f"UPDATE evento SET {colunas} WHERE lote_id = ? AND id_evento = ?"  # noqa: S608  # nosec B608
             cursor = conexao.execute(
-                f"UPDATE evento SET {colunas} WHERE lote_id = ? AND id_evento = ?",
+                sql,
                 (*campos.values(), lote_id, id_evento),
             )
         return cursor.rowcount == 1

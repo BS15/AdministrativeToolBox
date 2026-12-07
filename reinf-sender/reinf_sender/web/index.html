@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>reinf-sender · Envio EFD-Reinf</title>
+  <link rel="stylesheet" href="/estilo.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <h1>Envio EFD-Reinf</h1>
+    <p class="sub">Roda só neste computador. Conecta apenas aos servidores da Receita Federal. <span id="versao"></span></p>
+  </header>
+
+  <main>
+    <section id="sec-cert">
+      <h2>1. Certificado A1</h2>
+      <div id="cert-carregar">
+        <label>Arquivo .pfx / .p12 <input type="file" id="cert-arquivo" accept=".pfx,.p12"></label>
+        <label>Senha <input type="password" id="cert-senha" autocomplete="off"></label>
+        <button id="btn-cert">Carregar certificado</button>
+        <p class="nota">O certificado e a senha ficam só na memória deste programa e são esquecidos após 30 minutos sem uso ou ao fechar.</p>
+      </div>
+      <div id="cert-info" hidden>
+        <dl id="cert-dados"></dl>
+        <button id="btn-esquecer" class="secundario">Esquecer certificado</button>
+      </div>
+    </section>
+
+    <section id="sec-ambiente">
+      <h2>2. Ambiente</h2>
+      <label class="radio"><input type="radio" name="ambiente" value="2" checked> Produção restrita (testes)</label>
+      <label class="radio perigo"><input type="radio" name="ambiente" value="1"> PRODUÇÃO (declaração real)</label>
+      <button id="btn-testar" class="secundario">Testar conexão</button>
+      <div id="res-testar" class="resultado" hidden></div>
+    </section>
+
+    <section id="sec-eventos">
+      <h2>3. Eventos</h2>
+      <label>ZIP gerado pelo EFD-Reinf (efd-reinf.html) <input type="file" id="zip-arquivo" accept=".zip"></label>
+      <label class="radio"><input type="checkbox" id="zip-tudo"> Enviar todas as etapas de uma vez (tabelas, período e fechamentos)</label>
+      <div id="confirmar-producao" hidden>
+        <label>Para enviar à PRODUÇÃO, digite PRODUCAO <input type="text" id="confirmacao" autocomplete="off"></label>
+      </div>
+      <button id="btn-validar" class="secundario">Validar (não envia)</button>
+      <button id="btn-enviar">Enviar à Receita</button>
+      <div id="res-eventos" class="resultado" hidden></div>
+    </section>
+
+    <section id="sec-lotes">
+      <h2>4. Lotes e recibos</h2>
+      <button id="btn-consultar">Consultar lotes em processamento</button>
+      <button id="btn-atualizar" class="secundario">Atualizar lista</button>
+      <table id="tabela-lotes">
+        <thead><tr><th>Lote</th><th>Ambiente</th><th>Status</th><th>Protocolo</th><th>Enviado em</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <div id="detalhe-lote" class="resultado" hidden></div>
+      <p class="nota">Registro local: <span id="caminho-registro"></span></p>
+    </section>
+  </main>
+
+  <div id="aviso" role="status" hidden></div>
+</body>
+</html>

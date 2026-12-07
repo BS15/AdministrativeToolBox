@@ -17,6 +17,7 @@ def ambiente_cli(tmp_path, pfx_bytes, monkeypatch):
     monkeypatch.setenv("REINF_CERT_PATH", str(caminho))
     monkeypatch.setenv("REINF_CERT_SENHA", SENHA_TESTE)
     monkeypatch.delenv("REINF_TP_AMB", raising=False)
+    monkeypatch.setenv("REINF_PASTA_DADOS", str(tmp_path / "dados"))
     monkeypatch.chdir(tmp_path)
     return tmp_path
 

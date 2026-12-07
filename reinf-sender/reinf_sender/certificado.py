@@ -15,8 +15,9 @@ from __future__ import annotations
 import contextlib
 import os
 import re
+import secrets
+import ssl
 import tempfile
-from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -142,35 +143,38 @@ class CertificadoA1:
 
         return base64.b64encode(self.certificado.public_bytes(serialization.Encoding.DER)).decode()
 
-    def chave_pem(self) -> bytes:
-        return self.chave.private_bytes(
+    def contexto_ssl(self, ca_bundle: str | None = None) -> ssl.SSLContext:
+        """Contexto TLS 1.2+ do cliente com este certificado (mTLS), pronto para o ``requests``.
+
+        O módulo ``ssl`` só lê chave e certificado de arquivos. A chave vai para o
+        disco **cifrada** com uma senha aleatória que só existe na memória, e os
+        arquivos são apagados logo após a leitura (milissegundos). Nem a chave em
+        claro nem a senha do .pfx tocam o disco.
+        """
+        contexto = ssl.create_default_context(cafile=ca_bundle) if ca_bundle else ssl.create_default_context()
+        contexto.minimum_version = ssl.TLSVersion.TLSv1_2
+        senha_temporaria = secrets.token_bytes(32)
+        chave_cifrada = self.chave.private_bytes(
             serialization.Encoding.PEM,
             serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption(),
+            serialization.BestAvailableEncryption(senha_temporaria),
         )
-
-    @contextlib.contextmanager
-    def arquivos_pem_temporarios(self) -> Iterator[tuple[str, str]]:
-        """Grava certificado e chave em arquivos temporários (0600) e os apaga ao sair.
-
-        ``requests``/``ssl`` só aceitam o certificado do cliente por caminho de arquivo.
-        Os arquivos existem apenas durante a chamada HTTP.
-        """
         diretorio = tempfile.mkdtemp(prefix="reinf-mtls-")
         caminho_cert = os.path.join(diretorio, "cert.pem")
         caminho_chave = os.path.join(diretorio, "chave.pem")
         try:
-            for caminho, conteudo in ((caminho_cert, self.certificado_pem()), (caminho_chave, self.chave_pem())):
+            for caminho, conteudo in ((caminho_cert, self.certificado_pem()), (caminho_chave, chave_cifrada)):
                 fd = os.open(caminho, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 with os.fdopen(fd, "wb") as arquivo:
                     arquivo.write(conteudo)
-            yield caminho_cert, caminho_chave
+            contexto.load_cert_chain(caminho_cert, caminho_chave, password=senha_temporaria)
         finally:
             for caminho in (caminho_cert, caminho_chave):
                 with contextlib.suppress(FileNotFoundError):
                     os.remove(caminho)
             with contextlib.suppress(OSError):
                 os.rmdir(diretorio)
+        return contexto
 
     def resumo(self) -> dict:
         """Metadados para exibir ao operador (nunca inclui a chave)."""

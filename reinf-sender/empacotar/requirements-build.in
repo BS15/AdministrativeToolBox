@@ -1,0 +1,6 @@
+# Dependências do executável (runtime + empacotador). Gere o lock com:
+#   uv pip compile empacotar/requirements-build.in --universal --python-version 3.12 --generate-hashes -o empacotar/requirements-build.lock
+lxml
+cryptography
+requests
+pyinstaller

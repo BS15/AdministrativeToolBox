@@ -12,9 +12,11 @@ Endpoints (Manual do Desenvolvedor v2.8):
 
 from __future__ import annotations
 
+import ssl
 from dataclasses import dataclass
 
 import requests
+from requests.adapters import HTTPAdapter
 
 from .certificado import CertificadoA1
 from .retorno import RetornoInvalidoError, RetornoLote, ler_retorno_lote
@@ -25,6 +27,22 @@ URL_BASE = {
 }
 
 TIMEOUT_PADRAO = (15, 120)  # (conexão, leitura) em segundos
+
+
+class _AdaptadorMtls(HTTPAdapter):
+    """Adaptador HTTPS que usa um ``SSLContext`` já carregado com o certificado do cliente."""
+
+    def __init__(self, contexto: ssl.SSLContext, **kwargs):
+        self._contexto = contexto
+        super().__init__(**kwargs)
+
+    def init_poolmanager(self, *args, **kwargs):
+        kwargs["ssl_context"] = self._contexto
+        return super().init_poolmanager(*args, **kwargs)
+
+    def proxy_manager_for(self, *args, **kwargs):
+        kwargs["ssl_context"] = self._contexto
+        return super().proxy_manager_for(*args, **kwargs)
 
 
 class ReinfErroComunicacao(RuntimeError):
@@ -71,8 +89,13 @@ class ReinfCliente:
         self.url_base = URL_BASE[ambiente]
         self.verify: str | bool = ca_bundle or True
         self.timeout = timeout
-        self.sessao = sessao or requests.Session()
-        self.sessao.headers.setdefault("User-Agent", "reinf-envio/1.0")
+        if sessao is None:
+            sessao = requests.Session()
+            # Só os dois hosts oficiais recebem o certificado; qualquer outro destino usaria
+            # o adaptador padrão, sem certificado de cliente.
+            sessao.mount(self.url_base + "/", _AdaptadorMtls(certificado.contexto_ssl(ca_bundle)))
+        self.sessao = sessao
+        self.sessao.headers.setdefault("User-Agent", "reinf-sender/1.0")
 
     # --------------------------------------------------------------- operações
     def enviar_lote(self, xml_lote: bytes) -> RespostaHttp:
@@ -98,18 +121,19 @@ class ReinfCliente:
 
     # ----------------------------------------------------------------- interno
     def _requisitar(self, metodo: str, url: str, **kwargs) -> requests.Response:
-        with self.certificado.arquivos_pem_temporarios() as (cert, chave):
-            try:
-                return self.sessao.request(
-                    metodo, url, cert=(cert, chave), verify=self.verify, timeout=self.timeout, **kwargs
-                )
-            except requests.exceptions.SSLError as exc:
-                raise ReinfErroComunicacao(
-                    "Falha TLS ao conectar à Receita. Verifique o certificado A1 e, se o erro for de "
-                    f"confiança no servidor, configure REINF_CA_BUNDLE com a cadeia ICP-Brasil. Detalhe: {exc}"
-                ) from exc
-            except requests.exceptions.RequestException as exc:
-                raise ReinfErroComunicacao(f"Falha de rede ao conectar à Receita: {exc}") from exc
+        if not url.startswith(self.url_base + "/"):  # defesa: nunca falar com outro host
+            raise ReinfErroComunicacao(f"Destino fora dos endereços da Receita: {url}")
+        try:
+            return self.sessao.request(
+                metodo, url, verify=self.verify, timeout=self.timeout, allow_redirects=False, **kwargs
+            )
+        except requests.exceptions.SSLError as exc:
+            raise ReinfErroComunicacao(
+                "Falha TLS ao conectar à Receita. Verifique o certificado A1 e, se o erro for de "
+                f"confiança no servidor, configure REINF_CA_BUNDLE com a cadeia ICP-Brasil. Detalhe: {exc}"
+            ) from exc
+        except requests.exceptions.RequestException as exc:
+            raise ReinfErroComunicacao(f"Falha de rede ao conectar à Receita: {exc}") from exc
 
     @staticmethod
     def _levantar_se_erro(resposta: requests.Response, esperados: tuple[int, ...]) -> None:
