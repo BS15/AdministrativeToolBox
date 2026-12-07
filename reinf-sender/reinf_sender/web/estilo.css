@@ -1,0 +1,29 @@
+:root { --azul: #1f4e79; --vermelho: #b42318; --cinza: #5b6470; --fundo: #f5f7fa; }
+* { box-sizing: border-box; }
+body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; background: var(--fundo); color: #1c2430; }
+header { background: var(--azul); color: #fff; padding: 1rem 2rem; }
+header h1 { margin: 0; font-size: 1.4rem; }
+.sub { margin: .3rem 0 0; opacity: .85; font-size: .9rem; }
+main { max-width: 1000px; margin: 1.5rem auto; padding: 0 1rem; display: grid; gap: 1rem; }
+section { background: #fff; border-radius: 8px; padding: 1rem 1.5rem; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+h2 { margin-top: 0; font-size: 1.1rem; color: var(--azul); }
+label { display: block; margin: .5rem 0; }
+label input[type=text], label input[type=password] { display: block; margin-top: .25rem; padding: .4rem; width: 100%; max-width: 360px; }
+.radio { display: block; }
+.perigo { color: var(--vermelho); font-weight: 600; }
+button { background: var(--azul); color: #fff; border: 0; border-radius: 6px; padding: .55rem 1rem; margin: .5rem .5rem 0 0; cursor: pointer; font-size: .95rem; }
+button.secundario { background: #e4e9f0; color: #1c2430; }
+button:disabled { opacity: .5; cursor: wait; }
+.nota { color: var(--cinza); font-size: .85rem; }
+.resultado { margin-top: .8rem; padding: .8rem; background: #f0f3f7; border-radius: 6px; white-space: pre-wrap; font-size: .9rem; }
+.resultado.erro { background: #fdecea; color: var(--vermelho); }
+.resultado.ok { background: #e7f5ea; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: .2rem 1rem; }
+dt { color: var(--cinza); }
+table { width: 100%; border-collapse: collapse; margin-top: .8rem; font-size: .9rem; }
+th, td { text-align: left; overflow-wrap: anywhere; padding: .4rem; border-bottom: 1px solid #e4e9f0; vertical-align: top; }
+.st-ACEITO, .st-PROCESSADO { color: #1a7f37; font-weight: 600; }
+.st-REJEITADO, .st-RECUSADO, .st-FALHA_COMUNICACAO, .st-PROCESSADO_COM_OCORRENCIAS { color: var(--vermelho); font-weight: 600; }
+#aviso { position: fixed; bottom: 1rem; right: 1rem; background: #1c2430; color: #fff; padding: .7rem 1rem; border-radius: 6px; max-width: 420px; }
+body.producao header { background: var(--vermelho); }
+td:nth-child(2) { white-space: nowrap; overflow-wrap: normal; }

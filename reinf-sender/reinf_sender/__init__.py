@@ -5,6 +5,8 @@ Fluxo: ``CertificadoA1`` → ``assinar_evento`` → ``esquemas.validar`` →
 A linha de comando (``python -m reinf_sender``) junta tudo com o registro SQLite.
 """
 
+__version__ = "1.1.0"
+
 from .assinatura import AssinaturaError, assinar_evento, id_do_evento
 from .certificado import CertificadoA1, CertificadoInvalidoError
 from .cliente import (
@@ -36,6 +38,7 @@ __all__ = [
     "RetornoEvento",
     "RetornoLote",
     "XmlInvalidoError",
+    "__version__",
     "assinar_evento",
     "dividir_em_lotes",
     "gerar_id_evento",

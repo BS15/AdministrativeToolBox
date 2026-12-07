@@ -1,13 +1,14 @@
-"""Linha de comando do reinf-sender.
+"""Ponto de entrada do reinf-sender.
 
-Exemplos (rode dentro da pasta ``reinf-sender``):
+Sem argumentos (ex.: duplo clique no .exe) abre a interface no navegador.
+Com argumentos, funciona como linha de comando:
 
-    python -m reinf_sender certificado --certificado C:\\certs\\orgao.pfx
-    python -m reinf_sender testar-conexao --certificado C:\\certs\\orgao.pfx
-    python -m reinf_sender validar efd_reinf_2026_11.zip --certificado C:\\certs\\orgao.pfx
-    python -m reinf_sender enviar efd_reinf_2026_11.zip --certificado C:\\certs\\orgao.pfx
-    python -m reinf_sender consultar --certificado C:\\certs\\orgao.pfx
-    python -m reinf_sender listar
+    reinf-sender certificado    --certificado C:\\certs\\orgao.pfx
+    reinf-sender testar-conexao --certificado C:\\certs\\orgao.pfx
+    reinf-sender validar efd_reinf.zip --certificado C:\\certs\\orgao.pfx
+    reinf-sender enviar  efd_reinf.zip --certificado C:\\certs\\orgao.pfx
+    reinf-sender consultar --certificado C:\\certs\\orgao.pfx
+    reinf-sender listar [--lote N]
 
 A senha do certificado vem de ``REINF_CERT_SENHA`` ou é pedida no terminal;
 nunca é gravada. O ambiente padrão é 2 (produção restrita).
@@ -17,17 +18,14 @@ from __future__ import annotations
 
 import argparse
 import getpass
-import json
 import os
 import sys
 
-from . import entrada, registro
+from . import __version__, entrada, operacoes, registro
 from .certificado import CertificadoA1, CertificadoInvalidoError
 from .cliente import ReinfCliente, ReinfErroComunicacao
 from .lote import MAX_EVENTOS_POR_LOTE
-from .transmissao import TransmissaoError, consultar_lote, consultar_lotes_pendentes, preparar, transmitir_eventos
-
-NOMES_AMBIENTE = {1: "PRODUÇÃO", 2: "produção restrita (testes)"}
+from .transmissao import TransmissaoError
 
 
 class ErroUsuario(Exception):
@@ -65,6 +63,10 @@ def _mostrar_certificado(cert: CertificadoA1) -> None:
         print("  Aviso: chave maior que 2048 bits; o manual recomenda no máximo 2048.")
 
 
+def _registro(args) -> registro.Registro:
+    return registro.Registro(args.registro or registro.caminho_padrao())
+
+
 # ---------------------------------------------------------------- comandos
 def cmd_certificado(args) -> None:
     _mostrar_certificado(_carregar_certificado(args))
@@ -74,53 +76,37 @@ def cmd_testar_conexao(args) -> None:
     cert = _carregar_certificado(args)
     _mostrar_certificado(cert)
     cliente = _cliente(args, cert)
-    nr_insc = args.nr_insc or (cert.cnpj or "")[:8]
-    if not nr_insc:
-        raise ErroUsuario("Certificado sem CNPJ (e-CPF?): informe --nr-insc.")
-    tp_insc = "1" if len(nr_insc) in (8, 14) else "2"
-    print(f"Conectando a {cliente.url_base} ({NOMES_AMBIENTE[cliente.ambiente]})...")
+    print(f"Conectando a {cliente.url_base} ({operacoes.NOMES_AMBIENTE[cliente.ambiente]})...")
     try:
-        resposta = cliente.consultar_recibo(f"R1000/{tp_insc}/{nr_insc}")
-    except ReinfErroComunicacao as exc:
+        resultado = operacoes.testar_conexao(cliente, cert, args.nr_insc)
+    except (ReinfErroComunicacao, TransmissaoError) as exc:
         raise ErroUsuario(f"Conexão falhou: {exc}") from exc
-    print(f"Conexão OK: a Receita respondeu HTTP {resposta.status_http} (certificado aceito).")
-    corpo = resposta.corpo.decode("utf-8", errors="replace").strip()
-    if corpo:
-        print(corpo[:2000])
+    print(f"Conexão OK: a Receita respondeu HTTP {resultado['status_http']} (certificado aceito).")
+    if resultado["corpo"]:
+        print(resultado["corpo"][:2000])
 
 
 def _eventos_selecionados(args):
-    eventos = entrada.ler_eventos(args.entradas)
-    if not eventos:
-        raise ErroUsuario("Nenhum .xml encontrado nas entradas.")
-    eventos = entrada.ordenar_por_etapa(eventos)
-    if args.tudo:
-        return eventos
-    primeira = entrada.etapa(eventos[0])
-    agora = [e for e in eventos if entrada.etapa(e) == primeira]
-    depois = len(eventos) - len(agora)
-    if depois:
-        print(
-            f"Nesta rodada: {entrada.NOMES_ETAPA[primeira]} ({len(agora)}). {depois} evento(s) das etapas seguintes "
-            "ficam para depois que estes forem aceitos (rode 'consultar' e repita o comando). "
-            "Use --tudo para mandar tudo de uma vez."
-        )
-    return agora
+    try:
+        eventos, aviso = operacoes.selecionar_por_etapa(entrada.ler_eventos(args.entradas), args.tudo)
+    except (TransmissaoError, ValueError) as exc:
+        raise ErroUsuario(str(exc)) from exc
+    if aviso:
+        print(aviso)
+    return eventos
 
 
 def cmd_validar(args) -> None:
     cert = _carregar_certificado(args)
-    cliente = ReinfCliente(cert, args.ambiente)
     eventos = _eventos_selecionados(args)
-    erros = 0
-    for evento in eventos:
-        try:
-            preparado = preparar(evento, cliente)
-            print(f"OK    {preparado.tipo:7} {preparado.id_evento}  {evento.referencia_origem}")
-        except (TransmissaoError, ValueError) as exc:
-            erros += 1
-            print(f"ERRO  {exc}")
-    print(f"{len(eventos) - erros} de {len(eventos)} eventos prontos para envio. Nada foi enviado.")
+    resultado = operacoes.validar(eventos, ReinfCliente(cert, args.ambiente))
+    for item in resultado:
+        if item["ok"]:
+            print(f"OK    {item['tipo']:7} {item['id_evento']}  {item['origem']}")
+        else:
+            print(f"ERRO  {item['erro']}")
+    erros = sum(not item["ok"] for item in resultado)
+    print(f"{len(resultado) - erros} de {len(resultado)} eventos prontos para envio. Nada foi enviado.")
     if erros:
         raise SystemExit(1)
 
@@ -129,79 +115,71 @@ def cmd_enviar(args) -> None:
     cert = _carregar_certificado(args)
     cliente = _cliente(args, cert)
     eventos = _eventos_selecionados(args)
+    print(f"{len(eventos)} evento(s) para {operacoes.NOMES_AMBIENTE[cliente.ambiente]}.")
+    reg = _registro(args)
     try:
-        tp_insc, nr_insc = entrada.contribuinte(eventos)
-    except ValueError as exc:
-        raise ErroUsuario(str(exc)) from exc
-    print(f"{len(eventos)} evento(s) para {NOMES_AMBIENTE[cliente.ambiente]}, contribuinte {nr_insc}.")
-    reg = registro.Registro(args.registro)
-    try:
-        lotes = transmitir_eventos(
-            eventos,
-            cliente=cliente,
-            reg=reg,
-            tp_insc=tp_insc,
-            nr_insc=nr_insc,
-            confirmar_producao=args.confirmar_producao,
-            tamanho_lote=args.tamanho_lote,
+        lotes = operacoes.enviar(
+            eventos, cliente, reg, confirmar_producao=args.confirmar_producao, tamanho_lote=args.tamanho_lote
         )
     except (TransmissaoError, ValueError) as exc:
         raise ErroUsuario(str(exc)) from exc
     for lote_id in lotes:
-        _imprimir_lote(reg.lote(lote_id))
-    print("Rode 'consultar' em alguns minutos para obter os recibos.")
+        _imprimir_lote(operacoes.lote_como_dict(reg.lote(lote_id)))
+    print("Consulte em alguns minutos para obter os recibos.")
 
 
 def cmd_consultar(args) -> None:
     cert = _carregar_certificado(args)
     cliente = _cliente(args, cert)
-    reg = registro.Registro(args.registro)
+    reg = _registro(args)
     try:
-        if args.lote:
-            consultar_lote(args.lote, cliente, reg)
-            ids = [args.lote]
-        else:
-            ids = consultar_lotes_pendentes(cliente, reg)
+        ids = operacoes.consultar(cliente, reg, args.lote)
     except (TransmissaoError, ReinfErroComunicacao) as exc:
         raise ErroUsuario(str(exc)) from exc
     if not ids:
         print("Nenhum lote em processamento.")
     for lote_id in ids:
-        _imprimir_lote(reg.lote(lote_id), com_eventos=True, reg=reg)
+        _imprimir_lote(operacoes.lote_como_dict(reg.lote(lote_id), reg, com_eventos=True))
 
 
 def cmd_listar(args) -> None:
-    reg = registro.Registro(args.registro)
+    reg = _registro(args)
     lotes = [reg.lote(args.lote)] if args.lote else reg.lotes()
     if not lotes or lotes[0] is None:
         print("Registro vazio.")
         return
     for lote in lotes:
-        _imprimir_lote(lote, com_eventos=bool(args.lote), reg=reg)
+        _imprimir_lote(operacoes.lote_como_dict(lote, reg, com_eventos=bool(args.lote)))
 
 
-def _imprimir_lote(lote, com_eventos: bool = False, reg: registro.Registro | None = None) -> None:
+def cmd_interface(args) -> None:
+    from .interface import iniciar
+
+    iniciar(pasta_dados=args.pasta_dados, abrir_navegador=not args.sem_navegador)
+
+
+def _imprimir_lote(lote: dict) -> None:
     print(
         f"Lote {lote['id']}: {lote['status']}  protocolo={lote['protocolo'] or '-'}  "
-        f"ambiente={lote['ambiente']}  {lote['desc_resposta']}".rstrip()
+        f"ambiente={lote['ambiente']}  {lote['descricao']}".rstrip()
     )
-    for ocorrencia in json.loads(lote["ocorrencias"] or "[]"):
+    for ocorrencia in lote["ocorrencias"]:
         print(f"    [{ocorrencia['codigo']}] {ocorrencia['descricao']}")
-    if com_eventos and reg is not None:
-        for evento in reg.eventos(lote["id"]):
-            print(
-                f"  {evento['status']:9} {evento['tipo']:7} {evento['id_evento']}  "
-                f"recibo={evento['recibo'] or '-'}  {evento['referencia_origem']}"
-            )
-            for ocorrencia in json.loads(evento["ocorrencias"] or "[]"):
-                local = f" ({ocorrencia['localizacao']})" if ocorrencia.get("localizacao") else ""
-                print(f"      [{ocorrencia['codigo']}] {ocorrencia['descricao']}{local}")
+    for evento in lote.get("eventos", []):
+        print(
+            f"  {evento['status']:9} {evento['tipo']:7} {evento['id_evento']}  "
+            f"recibo={evento['recibo'] or '-'}  {evento['origem']}"
+        )
+        for ocorrencia in evento["ocorrencias"]:
+            local = f" ({ocorrencia['localizacao']})" if ocorrencia.get("localizacao") else ""
+            print(f"      [{ocorrencia['codigo']}] {ocorrencia['descricao']}{local}")
 
 
 # ------------------------------------------------------------------ parser
 def criar_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="reinf_sender", description="Envio de eventos EFD-Reinf à Receita.")
-    sub = parser.add_subparsers(dest="comando", required=True)
+    parser = argparse.ArgumentParser(prog="reinf-sender", description="Envio de eventos EFD-Reinf à Receita.")
+    parser.add_argument("--version", action="version", version=f"reinf-sender {__version__}")
+    sub = parser.add_subparsers(dest="comando")
 
     def comum(p, *, certificado=True, ambiente=True, registro_=False):
         if certificado:
@@ -213,8 +191,13 @@ def criar_parser() -> argparse.ArgumentParser:
             )
             p.add_argument("--confirmar-producao", action="store_true", help="Obrigatório com --ambiente 1.")
         if registro_:
-            p.add_argument("--registro", default=registro.ARQUIVO_PADRAO, help="Arquivo SQLite do registro.")
+            p.add_argument("--registro", help="Arquivo SQLite do registro (padrão: pasta de dados do usuário).")
         return p
+
+    p = sub.add_parser("interface", help="Abre a interface no navegador (padrão sem argumentos).")
+    p.add_argument("--pasta-dados", help="Onde guardar o registro (padrão: pasta de dados do usuário).")
+    p.add_argument("--sem-navegador", action="store_true", help="Só mostra o endereço, sem abrir o navegador.")
+    p.set_defaults(func=cmd_interface)
 
     p = comum(sub.add_parser("certificado", help="Mostra titular, CNPJ e validade do .pfx."), ambiente=False)
     p.set_defaults(func=cmd_certificado)
@@ -248,7 +231,8 @@ def criar_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = criar_parser().parse_args(argv)
+    argv = sys.argv[1:] if argv is None else argv
+    args = criar_parser().parse_args(argv or ["interface"])
     try:
         args.func(args)
     except ErroUsuario as exc:

@@ -1,6 +1,3 @@
-import os
-import stat
-
 import pytest
 
 from reinf_sender import CertificadoA1, CertificadoInvalidoError
@@ -31,10 +28,21 @@ def test_certificado_vencido_e_detectado(pfx_vencido):
     assert not CertificadoA1.de_bytes(pfx_vencido, SENHA_TESTE).esta_valido()
 
 
-def test_pem_temporario_restrito_e_apagado(certificado):
-    with certificado.arquivos_pem_temporarios() as (cert, chave):
-        assert stat.S_IMODE(os.stat(chave).st_mode) == 0o600
-        with open(cert, "rb") as arquivo:
-            assert arquivo.read().startswith(b"-----BEGIN CERTIFICATE-----")
-    assert not os.path.exists(cert)
-    assert not os.path.exists(chave)
+def test_contexto_ssl_nao_deixa_arquivos(certificado, tmp_path, monkeypatch):
+    import ssl
+    import tempfile
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    gravados = []
+    original = ssl.SSLContext.load_cert_chain
+
+    def espiao(self, certfile, keyfile=None, password=None):
+        with open(keyfile, "rb") as arquivo:
+            gravados.append(arquivo.read())
+        return original(self, certfile, keyfile, password)
+
+    monkeypatch.setattr(ssl.SSLContext, "load_cert_chain", espiao)
+    contexto = certificado.contexto_ssl()
+    assert contexto.minimum_version >= ssl.TLSVersion.TLSv1_2
+    assert b"ENCRYPTED PRIVATE KEY" in gravados[0]  # chave nunca em claro no disco
+    assert list(tmp_path.iterdir()) == []
