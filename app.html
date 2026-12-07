@@ -2536,6 +2536,7 @@ window.addEventListener('hashchange', initializeAppFromHash);
 const CONC_JANELA_DIAS = 3;      // janela de datas para correspondências agrupadas
 const CONC_MAX_GRUPO = 4;        // nº máximo de itens numa correspondência agrupada
 const CONC_MAX_CANDIDATOS = 40;  // limite de candidatos na busca de combinações
+const CONC_JANELA_DEVOLUCAO = 31; // dias após o pagamento para procurar a devolução
 
 let concUltimoResultado = null;
 
@@ -2807,7 +2808,8 @@ function concLerFluxo(buf, nomeArquivo) {
     if (pagamentos) {
       const recebimentos = concLerSecao(rows, 'RECEBIMENTO ANUIDADES', -1)
         || concLerSecao(rows, 'RECEBIMENTO DE ANUIDADES', -1);
-      return { aba: nome, pagamentos, recebimentos };
+      const reembolsos = concLerSecao(rows, 'REEMBOLSOS E DEPOSITOS EM GERAL', -1);
+      return { aba: nome, pagamentos, recebimentos, reembolsos };
     }
   }
   throw new Error('Planilha: não encontrei a seção "PAGAMENTOS" (título sozinho na linha, seguido de DATA / HISTÓRICO / DÉBITO / CRÉDITO).');
@@ -2928,6 +2930,24 @@ function concConciliar(razao, fluxo, toleranciaCent) {
   livresP().forEach(p => { p.status = 'faltaplanilha'; p.obs = 'Processo do razão sem linha correspondente em PAGAMENTOS'; });
   livresE().forEach(e => { e.status = 'faltarazao'; e.obs = 'Linha de PAGAMENTOS sem processo correspondente no razão'; });
 
+  // Linhas sem processo: costuma ser pagamento devolvido (dados bancários errados etc.).
+  // Procura um crédito de mesmo valor em REEMBOLSOS E DEPÓSITOS EM GERAL, na data do pagamento
+  // ou até CONC_JANELA_DEVOLUCAO dias depois.
+  const reemb = fluxo.reembolsos ? fluxo.reembolsos.entradas.filter(r => r.valor > 0).map(r => ({ ...r, usado: false })) : [];
+  for (const e of E.filter(x => x.status === 'faltarazao')) {
+    const cands = reemb.filter(r => {
+      if (r.usado || r.valor !== e.valor) return false;
+      if (!r.data || !e.data) return true;
+      const dias = Math.round((Date.parse(r.data) - Date.parse(e.data)) / 86400000);
+      return dias >= -CONC_JANELA_DIAS && dias <= CONC_JANELA_DEVOLUCAO;
+    }).sort((x, y) => concDiasEntre(x.data, e.data) - concDiasEntre(y.data, e.data));
+    if (cands.length) {
+      cands[0].usado = true;
+      e.devolucao = cands[0];
+      e.obs = `Possível devolução: REEMBOLSOS E DEPÓSITOS linha ${cands[0].linha} (${concDataBR(cands[0].data)})`;
+    }
+  }
+
   // Arrecadação diária × recebimento de anuidades (se a seção existir)
   const rec = new Map();
   if (fluxo.recebimentos) fluxo.recebimentos.entradas.forEach(e => rec.set(e.data, (rec.get(e.data) || 0) + e.valor));
@@ -2944,11 +2964,10 @@ function concConciliar(razao, fluxo, toleranciaCent) {
   const somaE = E.reduce((s, e) => s + e.valor, 0);
   const somaArr = razao.arrecadacao.reduce((s, a) => s + a.valor, 0);
   const somaRec = fluxo.recebimentos ? fluxo.recebimentos.entradas.reduce((s, e) => s + e.valor, 0) : null;
-  const saldoPag = fluxo.pagamentos.total ? fluxo.pagamentos.total.saldo : somaE;
 
   return {
     P, E, arrecadacao, outros: razao.outros, outrosSaida,
-    totais: { somaP, somaE, somaArr, somaRec, saldoPag, conta: razao.conta, aba: fluxo.aba,
+    totais: { somaP, somaE, somaArr, somaRec, temReembolsos: !!fluxo.reembolsos, conta: razao.conta, aba: fluxo.aba,
               totalLinha: fluxo.pagamentos.total },
   };
 }
@@ -3006,7 +3025,6 @@ function concRender(res) {
     <table class="conc-table"><thead><tr><th>Comparação</th><th>Razão</th><th>Planilha</th><th>Diferença (planilha − razão)</th><th></th></tr></thead><tbody>
       ${concLinhaTotal('Σ processos × Σ PAGAMENTOS', t.somaP, t.somaE, 'soma por nº de pagamento', 'soma das linhas de PAGAMENTOS')}
       ${t.somaRec != null ? concLinhaTotal('Σ arrecadação (51.001, débito − crédito) × RECEBIMENTO ANUIDADES', t.somaArr, t.somaRec, 'arrecadação do razão', 'recebimento de anuidades') : ''}
-      ${concLinhaTotal('Arrecadação + processos × saldo de PAGAMENTOS', t.somaArr + t.somaP, t.saldoPag, `${concFmt(t.somaArr)} + ${concFmt(t.somaP)}`, t.totalLinha ? `${concEsc(t.totalLinha.rotulo)} (linha ${t.totalLinha.linha})` : 'soma das linhas')}
     </tbody></table>
     <div class="conc-sub" style="margin-top:.5rem">Conta do razão: ${concEsc(t.conta || '—')} · Aba da planilha: ${concEsc(t.aba)}</div>
   </div>`;
@@ -3033,9 +3051,17 @@ function concRender(res) {
         <td>${concEsc(p.registros.join(', '))}</td><td class="num">${concFmt(p.valor)}</td></tr>`).join('')}
       </tbody></table>` : '<p class="conc-sub">Nenhum.</p>';
     html += `<h3>Linhas de PAGAMENTOS sem processo correspondente no razão (${soE.length})</h3>`;
-    html += soE.length ? `<table class="conc-table"><thead><tr><th>Linha</th><th>Data</th><th>Histórico</th><th class="num">Valor planilha</th></tr></thead><tbody>
-      ${soE.map(e => `<tr><td>${e.linha}</td><td>${concDataBR(e.data)}</td><td class="conc-hist">${concEsc(e.hist)}</td>
-        <td class="num">${concFmt(e.valor)}</td></tr>`).join('')}
+    if (soE.length) {
+      html += t.temReembolsos
+        ? `<p class="conc-sub">Para cada linha, a ferramenta procura um crédito de mesmo valor em REEMBOLSOS E DEPÓSITOS EM GERAL (pagamento devolvido), até ${CONC_JANELA_DEVOLUCAO} dias depois.</p>`
+        : `<p class="conc-sub">A planilha não tem a seção REEMBOLSOS E DEPÓSITOS EM GERAL; devoluções não foram procuradas.</p>`;
+    }
+    html += soE.length ? `<table class="conc-table"><thead><tr><th>Linha</th><th>Data</th><th>Histórico</th><th class="num">Valor planilha</th><th>Devolução em Reembolsos e depósitos</th></tr></thead><tbody>
+      ${soE.map(e => `<tr class="${e.devolucao ? '' : 'conc-tr-falta'}"><td>${e.linha}</td><td>${concDataBR(e.data)}</td><td class="conc-hist">${concEsc(e.hist)}</td>
+        <td class="num">${concFmt(e.valor)}</td>
+        <td>${e.devolucao
+          ? `<span class="conc-badge conc-grupo">Devolvido</span> L${e.devolucao.linha} · ${concDataBR(e.devolucao.data)} · ${concEsc(e.devolucao.hist)} · <b>${concFmt(e.devolucao.valor)}</b>`
+          : (t.temReembolsos ? '<span class="conc-badge conc-falta">Sem devolução correspondente</span>' : '—')}</td></tr>`).join('')}
       </tbody></table>` : '<p class="conc-sub">Nenhuma.</p>';
   }
   html += `</div>`;
@@ -3109,7 +3135,6 @@ function concExportar() {
     ['Σ processos × Σ PAGAMENTOS', v(t.somaP), v(t.somaE), v(t.somaE - t.somaP)],
   ];
   if (t.somaRec != null) resumo.push(['Σ arrecadação × RECEBIMENTO ANUIDADES', v(t.somaArr), v(t.somaRec), v(t.somaRec - t.somaArr)]);
-  resumo.push(['Arrecadação + processos × saldo de PAGAMENTOS', v(t.somaArr + t.somaP), v(t.saldoPag), v(t.saldoPag - t.somaArr - t.somaP)]);
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(resumo), 'Resumo');
 
   const proc = [['Nº pagamento', 'Data', 'Histórico', 'Registros', 'Nº lançamentos', 'Total', 'Situação', 'Observação', 'Linhas planilha', 'Valor planilha']];
@@ -3117,10 +3142,11 @@ function concExportar() {
     st(p.status), p.obs, p.par.map(e => e.linha).join(', '), v(p.par.reduce((s, e) => s + e.valor, 0)) || null]));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(proc), 'Processos');
 
-  const pag = [['Linha', 'Data', 'Histórico', 'Valor', 'Situação', 'Observação', 'Nº pagamento(s)', 'Valor razão']];
+  const pag = [['Linha', 'Data', 'Histórico', 'Valor', 'Situação', 'Observação', 'Nº pagamento(s)', 'Valor razão', 'Devolução (linha Reembolsos)', 'Devolução (histórico)']];
   res.E.forEach(e => pag.push([e.linha, concDataBR(e.data), e.hist, v(e.valor), st(e.status), e.obs,
     e.status === 'semnumero' ? e.outros.map(o => o.lanc).join(', ') : e.par.map(p => p.num).join(', '),
-    e.status === 'semnumero' ? v(e.outros.reduce((s, o) => s + o.valor, 0)) : (v(e.par.reduce((s, p) => s + p.valor, 0)) || null)]));
+    e.status === 'semnumero' ? v(e.outros.reduce((s, o) => s + o.valor, 0)) : (v(e.par.reduce((s, p) => s + p.valor, 0)) || null),
+    e.devolucao ? e.devolucao.linha : null, e.devolucao ? `${concDataBR(e.devolucao.data)} · ${e.devolucao.hist}` : null]));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(pag), 'Pagamentos planilha');
 
   const arr = [['Data', 'Débito', 'Crédito', 'Arrecadação', 'Recebimento planilha', 'Diferença']];
