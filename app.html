@@ -2538,6 +2538,18 @@ const CONC_MAX_GRUPO = 4;        // nº máximo de itens numa correspondência a
 const CONC_MAX_CANDIDATOS = 40;  // limite de candidatos na busca de combinações
 const CONC_JANELA_DEVOLUCAO = 31; // dias após o pagamento para procurar a devolução
 
+// Suprimento de fundos: regra especial, fora do agrupamento por nº de pagamento.
+// Razão: histórico contém "SUPRIMENTO DE FUNDOS" (ex.: "CONCESSÃO DE SUPRIMENTO DE FUNDOS FULANO ...").
+// Planilha (PAGAMENTOS): histórico começa com "SUPRIMENTO(S)" (ex.: "SUPRIMENTOS MÊS") ou contém
+// "SUPRIMENTO DE FUNDOS". Fornecedores como "VIRTUAL SUPRIMENTOS LTDA" não entram.
+function concEhSuprimentoRazao(hist) {
+  return concNorm(hist).includes('SUPRIMENTO DE FUNDOS');
+}
+function concEhSuprimentoPlanilha(hist) {
+  const n = concNorm(hist);
+  return /^SUPRIMENTOS?\b/.test(n) || n.includes('SUPRIMENTO DE FUNDOS');
+}
+
 let concUltimoResultado = null;
 
 function concNorm(s) {
@@ -2690,6 +2702,7 @@ function concLerRazao(text, regArrecadacao) {
     }
   }
   const regAlvo = concNorm(regArrecadacao || '51.001');
+  const suprimentos = [];
 
   for (let i = hIdx + 1; i < rows.length; i++) {
     const r = rows[i];
@@ -2711,6 +2724,11 @@ function concLerRazao(text, regArrecadacao) {
       const a = arrecadacao.get(data) || { data, deb: 0, cred: 0, lancamentos: [] };
       a.deb += deb; a.cred += cred; a.lancamentos.push(linha);
       arrecadacao.set(data, a);
+      continue;
+    }
+
+    if (concEhSuprimentoRazao(hist)) {
+      suprimentos.push({ ...linha, valor: cred - deb });
       continue;
     }
 
@@ -2740,7 +2758,7 @@ function concLerRazao(text, regArrecadacao) {
     .map(a => ({ ...a, valor: a.deb - a.cred }))
     .sort((a, b) => a.data.localeCompare(b.data));
 
-  return { processos: listaProc, arrecadacao: listaArr, outros, conta };
+  return { processos: listaProc, arrecadacao: listaArr, outros, suprimentos, conta };
 }
 
 // ── Planilha de fluxo de caixa ─────────────────────────────────────────────
@@ -2845,6 +2863,20 @@ function concPrefixo(hist) {
 function concConciliar(razao, fluxo, toleranciaCent) {
   const P = razao.processos.map((p, i) => ({ ...p, id: 'P' + i, status: null, par: [], obs: '' }));
   const E = fluxo.pagamentos.entradas.map((e, i) => ({ ...e, id: 'E' + i, status: null, par: [], obs: '' }));
+
+  // Suprimento de fundos: compara as somas dos dois lados, sem casar linha a linha
+  const supR = razao.suprimentos;
+  const supE = E.filter(e => concEhSuprimentoPlanilha(e.hist));
+  const somaSupR = supR.reduce((s, x) => s + x.valor, 0);
+  const somaSupE = supE.reduce((s, e) => s + e.valor, 0);
+  const supConfere = somaSupR === somaSupE && (supR.length > 0 || supE.length > 0);
+  supE.forEach(e => {
+    e.status = supConfere ? 'suprimento' : 'suprimentodiv';
+    e.obs = supConfere
+      ? `Suprimento de fundos: soma da planilha confere com ${supR.length} lançamento(s) do razão`
+      : `Suprimento de fundos: soma da planilha (${concFmt(somaSupE)}) difere do razão (${concFmt(somaSupR)})`;
+  });
+
   const livresP = () => P.filter(p => !p.status);
   const livresE = () => E.filter(e => !e.status);
 
@@ -2961,13 +2993,13 @@ function concConciliar(razao, fluxo, toleranciaCent) {
   }).filter(a => a.valor || a.planilha);
 
   const somaP = P.reduce((s, p) => s + p.valor, 0);
-  const somaE = E.reduce((s, e) => s + e.valor, 0);
+  const somaE = E.filter(e => !e.status || !e.status.startsWith('suprimento')).reduce((s, e) => s + e.valor, 0);
   const somaArr = razao.arrecadacao.reduce((s, a) => s + a.valor, 0);
   const somaRec = fluxo.recebimentos ? fluxo.recebimentos.entradas.reduce((s, e) => s + e.valor, 0) : null;
 
   return {
-    P, E, arrecadacao, outros: razao.outros, outrosSaida,
-    totais: { somaP, somaE, somaArr, somaRec, temReembolsos: !!fluxo.reembolsos, conta: razao.conta, aba: fluxo.aba,
+    P, E, arrecadacao, outros: razao.outros, outrosSaida, supR, supE,
+    totais: { somaP, somaE, somaSupR, somaSupE, somaArr, somaRec, temReembolsos: !!fluxo.reembolsos, conta: razao.conta, aba: fluxo.aba,
               totalLinha: fluxo.pagamentos.total },
   };
 }
@@ -2978,6 +3010,8 @@ const CONC_STATUS = {
   grupo:         { txt: 'Conciliado (agrupado)',    cls: 'conc-grupo' },
   divergente:    { txt: 'Valor divergente',         cls: 'conc-div' },
   semnumero:     { txt: 'Lanç. sem nº pagamento',   cls: 'conc-grupo' },
+  suprimento:    { txt: 'Suprimento de fundos',     cls: 'conc-ok' },
+  suprimentodiv: { txt: 'Suprimento divergente',    cls: 'conc-div' },
   faltaplanilha: { txt: 'Sem correspondente',       cls: 'conc-falta' },
   faltarazao:    { txt: 'Sem correspondente',       cls: 'conc-falta' },
 };
@@ -3023,7 +3057,8 @@ function concRender(res) {
       <div class="conc-k-falta"><span>${contE('faltarazao')}</span>linhas da planilha sem processo</div>
     </div>
     <table class="conc-table"><thead><tr><th>Comparação</th><th>Razão</th><th>Planilha</th><th>Diferença (planilha − razão)</th><th></th></tr></thead><tbody>
-      ${concLinhaTotal('Σ processos × Σ PAGAMENTOS', t.somaP, t.somaE, 'soma por nº de pagamento', 'soma das linhas de PAGAMENTOS')}
+      ${concLinhaTotal('Σ processos × Σ PAGAMENTOS (sem suprimentos)', t.somaP, t.somaE, 'soma por nº de pagamento', 'soma das linhas de PAGAMENTOS, exceto suprimentos')}
+      ${concLinhaTotal('Σ suprimento de fundos', t.somaSupR, t.somaSupE, `${res.supR.length} lançamento(s) "suprimento de fundos"`, `${res.supE.length} linha(s) de suprimento em PAGAMENTOS`)}
       ${t.somaRec != null ? concLinhaTotal('Σ arrecadação (51.001, débito − crédito) × RECEBIMENTO ANUIDADES', t.somaArr, t.somaRec, 'arrecadação do razão', 'recebimento de anuidades') : ''}
     </tbody></table>
     <div class="conc-sub" style="margin-top:.5rem">Conta do razão: ${concEsc(t.conta || '—')} · Aba da planilha: ${concEsc(t.aba)}</div>
@@ -3032,8 +3067,18 @@ function concRender(res) {
   // Pendências
   const divs = res.P.filter(p => p.status === 'divergente');
   html += `<div class="card"><h2>Pendências para a contadoria</h2>`;
+  const supPend = t.somaSupR !== t.somaSupE;
+  if (supPend) {
+    const motivo = !res.supE.length
+      ? `${res.supR.length} lançamento(s) de suprimento de fundos no razão, mas nenhuma linha de suprimento em PAGAMENTOS`
+      : !res.supR.length
+        ? `${res.supE.length} linha(s) de suprimento em PAGAMENTOS, mas nenhum lançamento de suprimento de fundos no razão`
+        : 'as somas não conferem';
+    html += `<h3>Suprimento de fundos</h3>
+      <div class="status-box error">Razão ${concFmt(t.somaSupR)} × PAGAMENTOS ${concFmt(t.somaSupE)} (diferença ${concFmt(t.somaSupE - t.somaSupR)}): ${motivo}. Detalhe no quadro "Suprimento de fundos" abaixo.</div>`;
+  }
   if (!pendP.length && !pendE.length) {
-    html += `<div class="status-box ok">Nenhuma pendência: todos os processos e todas as linhas de PAGAMENTOS têm correspondente.</div>`;
+    if (!supPend) html += `<div class="status-box ok">Nenhuma pendência: todos os processos e todas as linhas de PAGAMENTOS têm correspondente.</div>`;
   } else {
     if (divs.length) {
       html += `<h3>Valores divergentes (${divs.length})</h3>
@@ -3066,6 +3111,20 @@ function concRender(res) {
   }
   html += `</div>`;
 
+  // Suprimento de fundos
+  const supOk = t.somaSupR === t.somaSupE;
+  html += `<div class="card"><h2>Suprimento de fundos (regra especial)</h2>
+    <p class="conc-sub">Não entra na soma por nº de pagamento. Compara a soma dos lançamentos do razão com "suprimento de fundos" no histórico com a soma das linhas de suprimento em PAGAMENTOS.</p>
+    <div class="status-box ${supOk ? 'ok' : 'error'}">Razão ${concFmt(t.somaSupR)} × planilha ${concFmt(t.somaSupE)}: ${supOk ? 'confere' : 'diferença de ' + concFmt(t.somaSupE - t.somaSupR) + ' (planilha − razão)'}.</div>
+    <div class="row2" style="align-items:start">
+      <div><h3>Razão (${res.supR.length})</h3><table class="conc-table"><thead><tr><th>Data</th><th>Lanç.</th><th>Histórico</th><th class="num">Valor</th></tr></thead><tbody>
+        ${res.supR.map(s => `<tr><td>${concDataBR(s.data)}</td><td>${concEsc(s.lanc)}</td><td class="conc-hist">${concEsc(s.hist)}</td><td class="num">${concFmt(s.valor)}</td></tr>`).join('')}
+        <tr class="conc-total"><td colspan="3">Total</td><td class="num">${concFmt(t.somaSupR)}</td></tr></tbody></table></div>
+      <div><h3>PAGAMENTOS (${res.supE.length})</h3><table class="conc-table"><thead><tr><th>Linha</th><th>Data</th><th>Histórico</th><th class="num">Valor</th></tr></thead><tbody>
+        ${res.supE.map(e => `<tr><td>${e.linha}</td><td>${concDataBR(e.data)}</td><td class="conc-hist">${concEsc(e.hist)}</td><td class="num">${concFmt(e.valor)}</td></tr>`).join('')}
+        <tr class="conc-total"><td colspan="3">Total</td><td class="num">${concFmt(t.somaSupE)}</td></tr></tbody></table></div>
+    </div></div>`;
+
   // Processos
   html += `<div class="card"><h2>Processos do razão (${res.P.length})</h2>
     <label class="conc-check"><input type="checkbox" onchange="this.closest('.card').classList.toggle('conc-so-pend', this.checked)"> Mostrar só pendências</label>
@@ -3087,7 +3146,7 @@ function concRender(res) {
     <label class="conc-check"><input type="checkbox" onchange="this.closest('.card').classList.toggle('conc-so-pend', this.checked)"> Mostrar só pendências</label>
     <table class="conc-table"><thead><tr><th>Linha</th><th>Data</th><th>Histórico</th><th class="num">Valor</th><th>Situação</th><th>Correspondência no razão</th></tr></thead><tbody>
     ${res.E.map(e => `
-      <tr class="${['ok', 'grupo', 'semnumero'].includes(e.status) ? 'conc-linha-ok' : ''}">
+      <tr class="${['ok', 'grupo', 'semnumero', 'suprimento'].includes(e.status) ? 'conc-linha-ok' : ''}">
         <td>${e.linha}</td><td>${concDataBR(e.data)}</td><td class="conc-hist">${concEsc(e.hist)}</td>
         <td class="num">${concFmt(e.valor)}</td>
         <td>${concBadge(e.status)}${e.obs ? `<div class="conc-sub">${concEsc(e.obs)}</div>` : ''}</td>
@@ -3132,7 +3191,8 @@ function concExportar() {
 
   const resumo = [
     ['Comparação', 'Razão', 'Planilha', 'Diferença (planilha − razão)'],
-    ['Σ processos × Σ PAGAMENTOS', v(t.somaP), v(t.somaE), v(t.somaE - t.somaP)],
+    ['Σ processos × Σ PAGAMENTOS (sem suprimentos)', v(t.somaP), v(t.somaE), v(t.somaE - t.somaP)],
+    ['Σ suprimento de fundos', v(t.somaSupR), v(t.somaSupE), v(t.somaSupE - t.somaSupR)],
   ];
   if (t.somaRec != null) resumo.push(['Σ arrecadação × RECEBIMENTO ANUIDADES', v(t.somaArr), v(t.somaRec), v(t.somaRec - t.somaArr)]);
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(resumo), 'Resumo');
@@ -3148,6 +3208,13 @@ function concExportar() {
     e.status === 'semnumero' ? v(e.outros.reduce((s, o) => s + o.valor, 0)) : (v(e.par.reduce((s, p) => s + p.valor, 0)) || null),
     e.devolucao ? e.devolucao.linha : null, e.devolucao ? `${concDataBR(e.devolucao.data)} · ${e.devolucao.hist}` : null]));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(pag), 'Pagamentos planilha');
+
+  const sup = [['Origem', 'Data', 'Lançamento / linha', 'Histórico', 'Valor']];
+  res.supR.forEach(s => sup.push(['Razão', concDataBR(s.data), s.lanc, s.hist, v(s.valor)]));
+  res.supE.forEach(e => sup.push(['Planilha PAGAMENTOS', concDataBR(e.data), e.linha, e.hist, v(e.valor)]));
+  sup.push(['Total razão', null, null, null, v(t.somaSupR)], ['Total planilha', null, null, null, v(t.somaSupE)],
+           ['Diferença (planilha − razão)', null, null, null, v(t.somaSupE - t.somaSupR)]);
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sup), 'Suprimento de fundos');
 
   const arr = [['Data', 'Débito', 'Crédito', 'Arrecadação', 'Recebimento planilha', 'Diferença']];
   res.arrecadacao.forEach(a => arr.push([concDataBR(a.data), v(a.deb), v(a.cred), v(a.valor), v(a.planilha), v(a.dif)]));
@@ -3188,7 +3255,8 @@ async function runConciliacao() {
     concRender(res);
 
     const pend = res.P.filter(p => p.status === 'faltaplanilha' || p.status === 'divergente').length
-      + res.E.filter(e => e.status === 'faltarazao').length;
+      + res.E.filter(e => e.status === 'faltarazao').length
+      + (res.totais.somaSupR !== res.totais.somaSupE ? 1 : 0);
     setStatus('conc', pend ? 'info' : 'ok',
       `${res.P.length} processos e ${res.arrecadacao.length} dias de arrecadação lidos do razão; ` +
       `${res.E.length} linhas em PAGAMENTOS. ` + (pend ? `${pend} pendência(s) apontada(s) abaixo.` : 'Sem pendências.'));
