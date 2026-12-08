@@ -3042,7 +3042,7 @@ function concRender(res) {
   const cont = st => res.P.filter(p => p.status === st).length;
   const contE = st => res.E.filter(e => e.status === st).length;
   const pendP = res.P.filter(p => p.status === 'faltaplanilha' || p.status === 'divergente');
-  const pendE = res.E.filter(e => e.status === 'faltarazao' || e.status === 'divergente' || e.status === 'suprimentodiv');
+  const pendE = res.E.filter(e => e.status === 'faltarazao' || e.status === 'divergente');
 
   let html = '';
 
@@ -3067,8 +3067,18 @@ function concRender(res) {
   // Pendências
   const divs = res.P.filter(p => p.status === 'divergente');
   html += `<div class="card"><h2>Pendências para a contadoria</h2>`;
+  const supPend = t.somaSupR !== t.somaSupE;
+  if (supPend) {
+    const motivo = !res.supE.length
+      ? `${res.supR.length} lançamento(s) de suprimento de fundos no razão, mas nenhuma linha de suprimento em PAGAMENTOS`
+      : !res.supR.length
+        ? `${res.supE.length} linha(s) de suprimento em PAGAMENTOS, mas nenhum lançamento de suprimento de fundos no razão`
+        : 'as somas não conferem';
+    html += `<h3>Suprimento de fundos</h3>
+      <div class="status-box error">Razão ${concFmt(t.somaSupR)} × PAGAMENTOS ${concFmt(t.somaSupE)} (diferença ${concFmt(t.somaSupE - t.somaSupR)}): ${motivo}. Detalhe no quadro "Suprimento de fundos" abaixo.</div>`;
+  }
   if (!pendP.length && !pendE.length) {
-    html += `<div class="status-box ok">Nenhuma pendência: todos os processos e todas as linhas de PAGAMENTOS têm correspondente.</div>`;
+    if (!supPend) html += `<div class="status-box ok">Nenhuma pendência: todos os processos e todas as linhas de PAGAMENTOS têm correspondente.</div>`;
   } else {
     if (divs.length) {
       html += `<h3>Valores divergentes (${divs.length})</h3>
