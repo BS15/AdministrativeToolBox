@@ -1,0 +1,11 @@
+# Ferramentas dos testes e das verificações de segurança do CI (não vão para o .exe).
+# As versões das bibliotecas do programa seguem empacotar/requirements-build.lock. Gere o lock com:
+#   uv pip compile empacotar/requirements-ci.in -c empacotar/requirements-build.lock --universal --python-version 3.12 --generate-hashes -o empacotar/requirements-ci.lock
+lxml
+cryptography
+requests
+pytest
+signxml
+pip-audit
+bandit
+ruff

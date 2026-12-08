@@ -1,0 +1,12 @@
+# Mantém atualizadas (por PR, para revisão) as GitHub Actions fixadas por hash de commit.
+# As dependências Python ficam nos .lock com hash; o workflow reinf-sender roda pip-audit
+# a cada alteração e toda segunda-feira, e falha se surgir vulnerabilidade conhecida.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
