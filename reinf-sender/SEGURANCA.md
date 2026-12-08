@@ -63,9 +63,11 @@ O `.exe` abre uma página no navegador padrão, servida pelo próprio programa:
 ## Cadeia de construção (supply chain)
 
 - O `.exe` é gerado pelo workflow `.github/workflows/reinf-sender.yml` em `windows-latest`, a partir do commit do repositório. O log do build fica no GitHub Actions.
-- Tudo o que entra no `.exe` é instalado com `pip --require-hashes` a partir de `empacotar/requirements-build.lock`: cada pacote tem versão e hash SHA-256 fixos. (As ferramentas que só rodam nos testes e nas verificações, como `pytest`, `pip-audit`, `bandit` e `ruff`, usam a versão mais recente e não vão para o executável.)
+- Tudo o que entra no `.exe` é instalado com `pip --require-hashes` a partir de `empacotar/requirements-build.lock`: cada pacote tem versão e hash SHA-256 fixos. As ferramentas que só rodam nos testes e nas verificações (`pytest`, `pip-audit`, `bandit`, `ruff`) também são instaladas com hash fixo, de `empacotar/requirements-ci.lock`, nas mesmas versões das bibliotecas do executável; elas não vão para o `.exe`.
 - Ações do GitHub fixadas por hash de commit (conferidos contra as tags oficiais).
 - A cada alteração, o workflow roda: testes em Windows e Linux, `pip-audit` (vulnerabilidades conhecidas nas dependências do executável), `bandit` (severidade média ou maior) e `ruff` com regras de segurança (análise estática), e um teste do próprio `.exe` com certificado de teste.
+- O `pip-audit` roda também toda segunda-feira, mesmo sem alterações, e o workflow falha se surgir vulnerabilidade conhecida numa dependência. O Dependabot abre PRs para atualizar as Actions fixadas por hash.
+- A branch `main` e as tags `reinf-sender-v*` são protegidas por regras do repositório: mudanças só entram por PR com os testes passando, e as tags de release não podem ser movidas nem apagadas.
 - O SHA-256 do `.exe` é publicado junto com o arquivo e no resumo do build. Ele prova que o arquivo não foi corrompido, mas, por estar no mesmo lugar que o `.exe`, não prova sozinho quem o gerou.
 - Por isso o workflow também publica uma **atestação de proveniência** assinada (Sigstore, emitida pelo próprio GitHub Actions), que liga o hash do `.exe` ao repositório, ao workflow e ao commit que o geraram.
 - Uma release só é publicada se a tag apontar para um commit que já está na branch `main`.

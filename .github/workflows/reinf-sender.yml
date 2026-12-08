@@ -10,6 +10,9 @@ on:
   pull_request:
     paths: ["reinf-sender/**", ".github/workflows/reinf-sender.yml"]
   workflow_dispatch:
+  schedule:
+    # Toda segunda-feira: pip-audit de novo, para vulnerabilidades publicadas depois do último build.
+    - cron: "17 9 * * 1"
 
 permissions:
   contents: read
@@ -33,7 +36,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - run: python -m pip install -r requirements-dev.txt
+      - name: Instalar dependências fixadas por hash
+        run: python -m pip install --require-hashes --no-deps -r empacotar/requirements-ci.lock
       - run: python -m pytest -q
 
   seguranca:
@@ -46,17 +50,21 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - run: python -m pip install pip-audit bandit ruff
+      - name: Instalar ferramentas fixadas por hash
+        run: python -m pip install --require-hashes --no-deps -r empacotar/requirements-ci.lock
       - name: Lint com regras de segurança (ruff)
         run: ruff check .
       - name: Vulnerabilidades conhecidas nas dependências do executável (pip-audit)
-        run: pip-audit --require-hashes --disable-pip -r empacotar/requirements-build.lock
+        run: |
+          pip-audit --require-hashes --disable-pip -r empacotar/requirements-build.lock
+          pip-audit --require-hashes --disable-pip -r empacotar/requirements-ci.lock
       - name: Análise estática do código (bandit)
         run: bandit -r reinf_sender -ll
 
   executavel:
     name: Gerar reinf-sender.exe
     needs: [testes, seguranca]
+    if: github.event_name != 'schedule'
     runs-on: windows-latest
     permissions:
       contents: read
