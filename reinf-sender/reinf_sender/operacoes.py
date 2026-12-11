@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import json
 
+from lxml import etree
+
 from . import entrada, registro
+from .assinatura import AssinaturaError, id_do_evento
 from .certificado import CertificadoA1
 from .cliente import ReinfCliente
 from .transmissao import EventoParaEnvio, TransmissaoError, consultar_lote, consultar_lotes_pendentes, preparar
@@ -17,24 +20,68 @@ from .transmissao import transmitir_eventos as _transmitir
 NOMES_AMBIENTE = {1: "PRODUÇÃO", 2: "produção restrita (testes)"}
 
 
-def selecionar_por_etapa(eventos: list[EventoParaEnvio], tudo: bool) -> tuple[list[EventoParaEnvio], str]:
-    """Ordena por etapa; sem ``tudo``, fica só com a primeira etapa presente. Devolve (eventos, aviso)."""
+def selecionar_por_etapa(
+    eventos: list[EventoParaEnvio], tudo: bool, reg: registro.Registro | None = None
+) -> tuple[list[EventoParaEnvio], str]:
+    """Ordena por etapa; sem ``tudo``, fica só com a primeira etapa presente. Devolve (eventos, aviso).
+
+    Com ``reg``, ignora os eventos já registrados, para que o mesmo ZIP possa ser enviado de novo
+    na etapa seguinte. Sem ``tudo``, recusa avançar enquanto um evento de etapa anterior ainda
+    estiver aguardando o processamento da Receita.
+    """
     if not eventos:
         raise TransmissaoError("Nenhum .xml encontrado.")
     eventos = entrada.ordenar_por_etapa(eventos)
+    avisos = []
+    ja_enviados: list[tuple[EventoParaEnvio, str]] = []
+    if reg is not None:
+        novos = []
+        for evento in eventos:
+            linha = reg.evento(_id_ou_vazio(evento))
+            if linha is None:
+                novos.append(evento)
+            else:
+                ja_enviados.append((evento, linha["status"]))
+        if not novos:
+            raise TransmissaoError(
+                f"Todos os {len(eventos)} evento(s) deste arquivo já foram enviados antes. "
+                "Consulte os lotes para ver os recibos."
+            )
+        if ja_enviados:
+            avisos.append(f"{len(ja_enviados)} evento(s) deste arquivo já foram enviados antes e foram ignorados.")
+        eventos = novos
     if tudo:
-        return eventos, ""
+        return eventos, " ".join(avisos)
     primeira = entrada.etapa(eventos[0])
+    anteriores = [(e, status) for e, status in ja_enviados if entrada.etapa(e) < primeira]
+    pendentes = [e.referencia_origem for e, status in anteriores if status == registro.PENDENTE]
+    if pendentes:
+        raise TransmissaoError(
+            f"{len(pendentes)} evento(s) de etapa anterior ainda aguardam a Receita ({', '.join(pendentes[:5])}). "
+            "Consulte os lotes em processamento e envie esta etapa depois que forem aceitos."
+        )
+    rejeitados = [e.referencia_origem for e, status in anteriores if status == registro.REJEITADO]
+    if rejeitados:
+        avisos.append(
+            f"Atenção: {len(rejeitados)} evento(s) de etapa anterior foram rejeitados ({', '.join(rejeitados[:5])})."
+        )
     agora = [e for e in eventos if entrada.etapa(e) == primeira]
     depois = len(eventos) - len(agora)
-    aviso = ""
     if depois:
-        aviso = (
+        avisos.append(
             f"Nesta rodada: {entrada.NOMES_ETAPA[primeira]} ({len(agora)}). {depois} evento(s) das etapas "
             "seguintes ficam para depois que estes forem aceitos (consulte e repita o envio), "
             "ou escolha enviar tudo de uma vez."
         )
-    return agora, aviso
+    return agora, " ".join(avisos)
+
+
+def _id_ou_vazio(evento: EventoParaEnvio) -> str:
+    """``id`` do evento ainda não assinado; vazio se o XML não tiver (o erro aparece na validação)."""
+    try:
+        return id_do_evento(evento.xml)
+    except (AssinaturaError, etree.XMLSyntaxError):
+        return ""
 
 
 def validar(eventos: list[EventoParaEnvio], cliente: ReinfCliente) -> list[dict]:

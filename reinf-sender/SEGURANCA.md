@@ -1,6 +1,6 @@
 # reinf-sender: ficha de segurança para a TI
 
-Versão 1.1.1. Este documento descreve o que o `reinf-sender.exe` faz, com quem se comunica, o que grava e como foi construído, para avaliação e liberação pela equipe de TI.
+Versão 1.1.2. Este documento descreve o que o `reinf-sender.exe` faz, com quem se comunica, o que grava e como foi construído, para avaliação e liberação pela equipe de TI.
 
 ## Resumo
 

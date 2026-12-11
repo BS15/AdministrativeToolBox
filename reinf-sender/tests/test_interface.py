@@ -202,3 +202,25 @@ def test_zip_com_entrada_corrompida(servidor, certificado):
 
 def test_chave_com_caracteres_estranhos_nao_quebra(servidor):
     assert _req(servidor, "GET", "/api/estado", chave="ção")[0].status == 403
+
+
+def test_testar_conexao_com_inscricao_informada(servidor, certificado, monkeypatch):
+    servidor.certificado = certificado
+    original = interface.ReinfCliente
+    sessao = SessaoFalsa(RespostaFalsa(404, b""))
+    monkeypatch.setattr(interface, "ReinfCliente", lambda c, a, **kw: original(c, a, sessao=sessao))
+    resposta, corpo = _req(servidor, "POST", "/api/testar", {"ambiente": 2, "nr_insc": "11.222.333"})
+    assert resposta.status == 200, corpo
+    assert sessao.chamadas[0]["url"].endswith("/consulta/reciboevento/R1000/1/11222333")
+
+
+def test_reenvio_do_mesmo_zip_nao_repete_eventos(servidor, certificado, gerar_evento, monkeypatch):
+    servidor.certificado = certificado
+    original = interface.ReinfCliente
+    sessao = SessaoFalsa(RespostaFalsa(201, resposta_envio()))
+    monkeypatch.setattr(interface, "ReinfCliente", lambda c, a, **kw: original(c, a, sessao=sessao))
+    zip_b64 = _zip(gerar_evento(1))
+    resposta, _ = _req(servidor, "POST", "/api/enviar", {"zip": zip_b64, "nome": "m.zip", "ambiente": 2})
+    assert resposta.status == 200
+    resposta, corpo = _req(servidor, "POST", "/api/enviar", {"zip": zip_b64, "nome": "m.zip", "ambiente": 2})
+    assert resposta.status == 400 and "já foram enviados antes" in json.loads(corpo)["erro"]

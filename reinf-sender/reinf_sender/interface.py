@@ -134,12 +134,12 @@ def _b64(dados: dict, campo: str, limite: int) -> bytes:
     return conteudo
 
 
-def _eventos(dados: dict):
+def _eventos(estado: Estado, dados: dict):
     nome = Path(str(dados.get("nome") or "eventos.zip")).name
     conteudo = _b64(dados, "zip", LIMITE_CORPO)
     try:
         eventos = entrada.ler_zip(io.BytesIO(conteudo), nome)
-        return operacoes.selecionar_por_etapa(eventos, bool(dados.get("tudo")))
+        return operacoes.selecionar_por_etapa(eventos, bool(dados.get("tudo")), estado.registro)
     except (ValueError, TransmissaoError) as exc:
         raise ErroApi(str(exc)) from exc
 
@@ -171,11 +171,12 @@ def api_esquecer(estado: Estado, _dados: dict) -> dict:
 
 def api_testar(estado: Estado, dados: dict) -> dict:
     cliente = estado.cliente(_ambiente(dados))
-    return operacoes.testar_conexao(cliente, estado.certificado, str(dados.get("nr_insc") or "") or None)
+    nr_insc = "".join(ch for ch in str(dados.get("nr_insc") or "") if ch.isalnum()).upper()
+    return operacoes.testar_conexao(cliente, estado.certificado, nr_insc or None)
 
 
 def api_validar(estado: Estado, dados: dict) -> dict:
-    eventos, aviso = _eventos(dados)
+    eventos, aviso = _eventos(estado, dados)
     return {"aviso": aviso, "eventos": operacoes.validar(eventos, estado.cliente(_ambiente(dados)))}
 
 
@@ -184,7 +185,7 @@ def api_enviar(estado: Estado, dados: dict) -> dict:
     confirmado = str(dados.get("confirmacao", "")).strip().upper() == CONFIRMACAO_PRODUCAO
     if ambiente == 1 and not confirmado:
         raise ErroApi(f"Para enviar à PRODUÇÃO digite {CONFIRMACAO_PRODUCAO} na confirmação.")
-    eventos, aviso = _eventos(dados)
+    eventos, aviso = _eventos(estado, dados)
     ids = operacoes.enviar(eventos, estado.cliente(ambiente), estado.registro, confirmar_producao=confirmado)
     return {"aviso": aviso, "lotes": [operacoes.lote_como_dict(estado.registro.lote(i)) for i in ids]}
 
