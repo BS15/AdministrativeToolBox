@@ -95,7 +95,7 @@ async function carregarCertificado() {
 // --------------------------------------------------------------- conexão
 async function testar() {
   try {
-    const r = await api("/api/testar", { ambiente: ambiente() });
+    const r = await api("/api/testar", { ambiente: ambiente(), nr_insc: $("nr-insc").value.trim() });
     mostrar("res-testar", `Conexão OK com ${r.url}: a Receita respondeu HTTP ${r.status_http} (certificado aceito).\n\n${r.corpo || ""}`, "ok");
   } catch (e) {
     mostrar("res-testar", e.message, "erro");

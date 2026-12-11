@@ -32,6 +32,8 @@
       <h2>2. Ambiente</h2>
       <label class="radio"><input type="radio" name="ambiente" value="2" checked> Produção restrita (testes)</label>
       <label class="radio perigo"><input type="radio" name="ambiente" value="1"> PRODUÇÃO (declaração real)</label>
+      <label>CNPJ do órgão para o teste (só se o certificado for e-CPF; vazio = CNPJ do certificado)
+        <input type="text" id="nr-insc" autocomplete="off" maxlength="18" placeholder="raiz de 8 dígitos ou CNPJ completo"></label>
       <button id="btn-testar" class="secundario">Testar conexão</button>
       <div id="res-testar" class="resultado" hidden></div>
     </section>

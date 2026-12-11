@@ -41,9 +41,9 @@ reinf-sender listar --lote 1
 Sem o `.exe`, com Python 3.11+: `py -m pip install -r requirements.txt` e `py -m reinf_sender ...` na pasta `reinf-sender`.
 
 - A senha do certificado é pedida no terminal e não é gravada. Para não digitar, defina `REINF_CERT_SENHA` na sessão. `REINF_CERT_PATH` substitui `--certificado`.
-- `testar-conexao` faz só uma consulta de leitura (recibos do R-1000). Qualquer resposta HTTP prova que o certificado foi aceito.
+- `testar-conexao` faz só uma consulta de leitura (recibos do R-1000). Qualquer resposta HTTP prova que o certificado foi aceito. Com e-CPF, informe o CNPJ do órgão com `--nr-insc` (na interface, no campo acima de **Testar conexão**).
 - `validar` assina e confere cada evento no XSD oficial, sem enviar nada.
-- `enviar` manda uma etapa por vez: primeiro tabelas (R-1000), depois os eventos do período (R-4020, R-2010...), por fim os fechamentos (R-4099, R-2099). Repita o comando depois que a etapa anterior for aceita, ou use `--tudo`.
+- `enviar` manda uma etapa por vez: primeiro tabelas (R-1000), depois os eventos do período (R-4020, R-2010...), por fim os fechamentos (R-4099, R-2099). Depois que a etapa anterior for aceita, repita o comando com o mesmo ZIP: os eventos já registrados são ignorados e segue a próxima etapa. Enquanto um evento de etapa anterior estiver pendente (sem consulta), o envio da etapa seguinte é recusado. `--tudo` manda todas as etapas de uma vez.
 - O ambiente padrão é **2, produção restrita**. Para produção: `--ambiente 1 --confirmar-producao`, e os XMLs precisam ter sido gerados com `tpAmb=1`. Evento com `tpAmb` diferente do ambiente é recusado.
 - `consultar` busca o resultado dos lotes em processamento e mostra recibo ou ocorrências de cada evento, com o arquivo de origem.
 

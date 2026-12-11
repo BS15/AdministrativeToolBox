@@ -88,7 +88,9 @@ def cmd_testar_conexao(args) -> None:
 
 def _eventos_selecionados(args):
     try:
-        eventos, aviso = operacoes.selecionar_por_etapa(entrada.ler_eventos(args.entradas), args.tudo)
+        eventos, aviso = operacoes.selecionar_por_etapa(
+            entrada.ler_eventos(args.entradas), args.tudo, _registro(args)
+        )
     except (TransmissaoError, ValueError) as exc:
         raise ErroUsuario(str(exc)) from exc
     if aviso:
