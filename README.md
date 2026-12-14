@@ -55,7 +55,8 @@ Lê vários PDFs de solicitação de pagamento no modelo do PagTesouro ("Aguarda
 - **Número de referência**: linha após "Número de referência" (ou `numeroReferencia=` da URL no rodapé).
 - **Valor**: linha após "Valor total do serviço" (ou campo 54 do código, se houver).
 - Também traz descrição, contribuinte, CNPJ e validade do QR Code.
-- Aponta como **ATENÇÃO**: CRC inválido, referência ou valor não encontrado, QR Code já expirado e duplicidades (mesmo código ou mesmo nº de referência em mais de um arquivo). PDF ilegível ou sem código aparece como **FALHA**.
+- Aponta como **ATENÇÃO**: CRC inválido, leitura ambígua do código, referência ou valor não encontrado e duplicidades (mesmo código ou mesmo nº de referência em mais de um arquivo).
+- Resultado determinístico: as linhas saem sempre na ordem natural do nome do arquivo ("(2)" antes de "(10)"), seja qual for a ordem de seleção, e a planilha não depende de data, hora, fuso ou idioma do navegador (só o nome do arquivo baixado leva a data). A validade do QR Code vai em coluna própria e não muda a situação da linha. PDF ilegível ou sem código aparece como **FALHA**.
 - Na tela, cada código tem botão **Copiar**.
 
 ## Envio a Receita (reinf-sender)

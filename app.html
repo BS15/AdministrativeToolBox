@@ -3371,15 +3371,23 @@ const PIX_MAX_QUEBRAS = 12;
 function pixLerComQuebras(trecho) {
   const partes = trecho.split(PIX_QUEBRA);
   const k = Math.min(partes.length - 1, PIX_MAX_QUEBRAS);
+  // Testa todas as combinações (sempre na mesma ordem) e guarda todas as
+  // leituras com CRC válido: se houver mais de uma diferente, o código é
+  // ambíguo e a linha é marcada para conferência, em vez de escolher uma.
   let primeiro = null;
+  const validos = [];
   for (let mask = 0; mask < (1 << k); mask++) {
     let txt = partes[0];
     for (let q = 1; q < partes.length; q++) {
       txt += (q <= k && (mask & (1 << (q - 1)))) ? ' ' + partes[q] : partes[q];
     }
     const br = pixLerBrCode(txt, 0);
-    if (br && br.crcOk) return br;
+    if (br && br.crcOk && !validos.some(v => v.codigo === br.codigo)) validos.push(br);
     if (br && !primeiro) primeiro = br;
+  }
+  if (validos.length) {
+    validos[0].alternativas = validos.slice(1).map(v => v.codigo);
+    return validos[0];
   }
   return primeiro;
 }
@@ -3458,13 +3466,6 @@ function pixExtrairPagina(textContent) {
   };
 }
 
-function pixValidadeVencida(validade) {
-  const m = String(validade || '').match(/^(\d{2})\/(\d{2})\/(\d{4})(?: (\d{2}):(\d{2}))?$/);
-  if (!m) return false;
-  const d = new Date(+m[3], +m[2] - 1, +m[1], m[4] ? +m[4] : 23, m[5] ? +m[5] : 59);
-  return d.getTime() < Date.now();
-}
-
 function pixEscapeHtml(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
@@ -3488,13 +3489,13 @@ function pixMontarLinhas(paginas) {
       if (valor == null && valorBr != null) { valor = valorBr; obs.push('Valor lido do código Pix.'); }
       else if (valor != null && valorBr != null && valor !== valorBr) obs.push(`Valor do código Pix (${pixFormatarValor(valorBr)}) difere do valor do documento.`);
       if (!br.crcOk) obs.push('CRC do código não confere: confira o código antes de pagar.');
+      if (br.alternativas && br.alternativas.length) obs.push(`Leitura ambígua do código (quebra de linha): outra leitura válida seria ${br.alternativas.join(' / ')}. Confira no PDF.`);
       if (!d.referencia) obs.push('Número de referência não encontrado.');
       if (valor == null) obs.push('Valor não encontrado.');
       if (d.codigos.length > 1) obs.push(`Página com ${d.codigos.length} códigos Pix.`);
-      if (pixValidadeVencida(d.validade)) obs.push('QR Code já expirado.');
       linhas.push({ arquivo: pg.arquivo, pagina: pg.pagina, referencia: d.referencia, valor, codigo: br.codigo,
         descricao: d.descricao, contribuinte: d.contribuinte, cnpj: d.cnpj, validade: d.validade,
-        status: (br.crcOk && d.referencia && valor != null) ? 'OK' : 'ATENÇÃO', obs });
+        status: (br.crcOk && !(br.alternativas && br.alternativas.length) && d.referencia && valor != null) ? 'OK' : 'ATENÇÃO', obs });
     });
   }
   // Duplicidades (mesmo nº de referência ou mesmo código em arquivos diferentes).
@@ -3578,8 +3579,33 @@ function pixExportar() {
   XLSX.writeFile(wb, `pix_copia_e_cola_${hoje.getFullYear()}-${p2(hoje.getMonth() + 1)}-${p2(hoje.getDate())}.xlsx`);
 }
 
+// Comparação natural e independente do idioma do navegador: trechos numéricos
+// comparados como número, o resto por código de caractere.
+function pixCompararNomes(a, b) {
+  const pa = String(a).match(/\d+|\D+/g) || [];
+  const pb = String(b).match(/\d+|\D+/g) || [];
+  for (let i = 0; i < Math.min(pa.length, pb.length); i++) {
+    const x = pa[i], y = pb[i];
+    const nx = /^\d/.test(x), ny = /^\d/.test(y);
+    if (nx && ny) {
+      const d = x.replace(/^0+/, '').length - y.replace(/^0+/, '').length;
+      if (d) return d;
+      const xs = x.replace(/^0+/, ''), ys = y.replace(/^0+/, '');
+      if (xs !== ys) return xs < ys ? -1 : 1;
+      if (x.length !== y.length) return x.length - y.length;
+    } else if (x !== y) {
+      return x < y ? -1 : 1;
+    }
+  }
+  if (pa.length !== pb.length) return pa.length - pb.length;
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 async function runPixExtraction() {
-  const files = Array.from(document.getElementById('pix-files').files || []);
+  // Ordem fixa pelo nome do arquivo (ordem natural: "(2)" antes de "(10)"),
+  // para a planilha não depender da ordem em que os arquivos foram escolhidos.
+  const files = Array.from(document.getElementById('pix-files').files || [])
+    .sort((a, b) => pixCompararNomes(a.name, b.name));
   const btn = document.getElementById('pix-btn');
   document.getElementById('pix-download').innerHTML = '';
   document.getElementById('pix-result').innerHTML = '';
