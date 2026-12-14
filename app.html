@@ -102,6 +102,9 @@
     .conc-kpis .conc-k-div span { color: #b07800; }
     .conc-kpis .conc-k-falta span { color: #b02a37; }
     details summary { cursor: pointer; }
+    #panel-pix, body.standalone #panel-pix { max-width: 1280px; }
+    .pix-code { font-family: ui-monospace, Consolas, monospace; font-size: 0.72rem; word-break: break-all; max-width: 520px; }
+    .pix-copy { font-size: 0.72rem; padding: 0.15rem 0.5rem; cursor: pointer; border: 1px solid #ccd5e0; background: #fff; border-radius: 4px; }
   </style>
 </head>
 <body>
@@ -117,6 +120,7 @@
   <a href="./diarias.html">Standalone: Diarias</a>
   <a href="./boleto-extraction.html">Standalone: Boletos PDF</a>
   <a href="./conciliacao-pagamentos.html">Standalone: Conciliação de Pagamentos</a>
+  <a href="./pix-copia-e-cola.html">Standalone: Pix Copia e Cola</a>
 </div>
 
 <div class="tabs">
@@ -125,6 +129,7 @@
   <button class="tab-btn" onclick="switchTab('diarias', this)">Diárias Lote → SCD PDF</button>
   <button class="tab-btn" onclick="switchTab('boleto', this)">Boletos PDF → CSV</button>
   <button class="tab-btn" onclick="switchTab('conciliacao', this)">Conciliação de Pagamentos</button>
+  <button class="tab-btn" onclick="switchTab('pix', this)">Pix Copia e Cola → Excel</button>
 </div>
 
 <!-- ── PAINEL SISCAC ───────────────────────────────────────────────── -->
@@ -339,19 +344,35 @@
   <div id="conc-result"></div>
 </div>
 
+<!-- ── PAINEL PIX COPIA E COLA (PDF -> XLSX) ───────────────────────────── -->
+<div id="panel-pix" class="panel">
+  <div class="card">
+    <h2>Pix Copia e Cola (PDFs do PagTesouro → Excel)</h2>
+    <label>PDFs de solicitação de pagamento (pode selecionar vários)</label>
+    <input type="file" id="pix-files" accept=".pdf,application/pdf" multiple />
+    <label>Extrai, de cada PDF, o código Pix Copia e Cola, o valor e o número de referência e gera uma planilha única (.xlsx).</label>
+    <button class="run-btn" id="pix-btn" onclick="runPixExtraction()">Extrair códigos Pix</button>
+    <div id="pix-status" class="status-box"></div>
+    <div id="pix-download"></div>
+  </div>
+
+  <div id="pix-result"></div>
+</div>
+
 <footer>AdministrativeToolBox · uso interno</footer>
 
 <script>
 // ═══════════════════════════════════════════════════════════════════════════
 // UI helpers
 // ═══════════════════════════════════════════════════════════════════════════
-const APP_NAMES = ['siscac', 'reinf', 'diarias', 'boleto', 'conciliacao'];
+const APP_NAMES = ['siscac', 'reinf', 'diarias', 'boleto', 'conciliacao', 'pix'];
 const APP_TITLES = {
   siscac: 'Payments Report Extraction (SISCAC)',
   reinf: 'EFD-Reinf XML Generator',
   diarias: 'Diarias SCD Generator',
   boleto: 'Boleto Digitable Line Extractor',
   conciliacao: 'Conciliação de Pagamentos',
+  pix: 'Pix Copia e Cola → Excel',
 };
 
 function parseHashParams() {
@@ -3266,6 +3287,319 @@ async function runConciliacao() {
     console.error(e);
     document.getElementById('conc-result').innerHTML = '';
     setStatus('conc', 'error', 'Erro: ' + e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+</script>
+<script>
+// ═══════════════════════════════════════════════════════════════════════════
+// Pix Copia e Cola: PDFs de solicitação de pagamento (PagTesouro) → XLSX
+//
+// Para cada página de cada PDF:
+//   - código Pix Copia e Cola: procura "000201" no texto da página e lê o
+//     BR Code campo a campo (ID + tamanho + valor, padrão EMV) até o campo 63
+//     (CRC16), que é conferido. Assim o código é achado mesmo quando quebra
+//     de linha no PDF.
+//   - número de referência: linha seguinte a "Número de referência"
+//     (alternativa: parâmetro numeroReferencia= da URL no rodapé).
+//   - valor: linha seguinte a "Valor total do serviço" (alternativa: campo 54
+//     do BR Code, quando o QR Code traz o valor).
+// Valores em centavos (inteiros) para evitar erros de arredondamento.
+// ═══════════════════════════════════════════════════════════════════════════
+let pixUltimoResultado = null;
+
+function pixNormalizar(s) {
+  return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+// CRC16-CCITT (polinômio 0x1021, valor inicial 0xFFFF), como no BR Code do Pix.
+function pixCrc16(str) {
+  let crc = 0xFFFF;
+  const bytes = new TextEncoder().encode(str);
+  for (const b of bytes) {
+    crc ^= b << 8;
+    for (let i = 0; i < 8; i++) crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) & 0xFFFF : (crc << 1) & 0xFFFF;
+  }
+  return crc.toString(16).toUpperCase().padStart(4, '0');
+}
+
+// Lê um BR Code a partir da posição `ini` de `texto`. Devolve null se a
+// estrutura não fecha; senão { codigo, campos, crcOk }.
+function pixLerBrCode(texto, ini) {
+  let pos = ini;
+  const campos = {};
+  while (pos + 4 <= texto.length) {
+    const id = texto.substr(pos, 2);
+    const tam = texto.substr(pos + 2, 2);
+    if (!/^\d\d$/.test(id) || !/^\d\d$/.test(tam)) return null;
+    const n = parseInt(tam, 10);
+    if (pos + 4 + n > texto.length) return null;
+    const valor = texto.substr(pos + 4, n);
+    campos[id] = valor;
+    pos += 4 + n;
+    if (id === '63') {
+      if (n !== 4) return null;
+      const codigo = texto.substring(ini, pos);
+      const crcOk = pixCrc16(codigo.slice(0, -4)) === valor.toUpperCase();
+      return { codigo, campos, crcOk };
+    }
+  }
+  return null;
+}
+
+function pixSubcampos(valor) {
+  const out = {};
+  let pos = 0;
+  while (valor && pos + 4 <= valor.length) {
+    const id = valor.substr(pos, 2), n = parseInt(valor.substr(pos + 2, 2), 10);
+    if (!/^\d\d$/.test(id) || isNaN(n)) break;
+    out[id] = valor.substr(pos + 4, n);
+    pos += 4 + n;
+  }
+  return out;
+}
+
+// Procura todos os BR Codes do texto. Tenta o texto com e sem espaços nas
+// quebras (o PDF pode partir o código em vários pedaços).
+function pixEncontrarCodigos(variantes) {
+  const achados = [];
+  const vistos = new Set();
+  for (const texto of variantes) {
+    let i = texto.indexOf('000201');
+    while (i >= 0) {
+      const br = pixLerBrCode(texto, i);
+      if (br && !vistos.has(br.codigo)) {
+        vistos.add(br.codigo);
+        achados.push(br);
+      }
+      i = texto.indexOf('000201', i + 1);
+    }
+  }
+  // Preferir os de CRC válido; se houver válidos, descartar inválidos que sejam
+  // variações do mesmo código.
+  const validos = achados.filter(a => a.crcOk);
+  return validos.length ? validos : achados;
+}
+
+function pixCentavos(txt) {
+  const m = String(txt || '').match(/(\d{1,3}(?:\.\d{3})*|\d+),(\d{2})/);
+  if (!m) return null;
+  return parseInt(m[1].replace(/\./g, ''), 10) * 100 + parseInt(m[2], 10);
+}
+
+function pixFormatarValor(c) {
+  if (c == null) return '';
+  return 'R$ ' + (c / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function pixValorDoCampo(linhas, rotulo) {
+  const alvo = pixNormalizar(rotulo);
+  for (let i = 0; i < linhas.length; i++) {
+    const l = pixNormalizar(linhas[i]);
+    if (l === alvo || l === alvo + ':') return (linhas[i + 1] || '').trim();
+    if (l.startsWith(alvo + ':')) return linhas[i].slice(linhas[i].indexOf(':') + 1).trim();
+  }
+  return '';
+}
+
+function pixExtrairPagina(textContent) {
+  const linhas = extractPdfTextLines(textContent);
+  const itens = (textContent.items || []).map(it => it.str || '');
+  const variantes = [itens.join(''), itens.filter(t => t.trim()).join(''), linhas.join('')];
+  const codigos = pixEncontrarCodigos(variantes);
+  const textoTodo = linhas.join('\n');
+
+  let referencia = pixValorDoCampo(linhas, 'Número de referência').replace(/\s+/g, '');
+  if (!referencia) {
+    const m = textoTodo.match(/numeroReferencia=(\d+)/);
+    if (m) referencia = m[1];
+  }
+  const valorTxt = pixValorDoCampo(linhas, 'Valor total do serviço');
+  const exp = textoTodo.match(/expira em\s+(\d{2}\/\d{2}\/\d{4})(?:\s+às\s+(\d{2}:\d{2}))?/i);
+
+  return {
+    codigos,
+    referencia,
+    valor: pixCentavos(valorTxt),
+    descricao: pixValorDoCampo(linhas, 'Descrição'),
+    contribuinte: pixValorDoCampo(linhas, 'Nome do contribuinte'),
+    cnpj: pixValorDoCampo(linhas, 'CNPJ do contribuinte'),
+    validade: exp ? (exp[1] + (exp[2] ? ' ' + exp[2] : '')) : '',
+  };
+}
+
+function pixValidadeVencida(validade) {
+  const m = String(validade || '').match(/^(\d{2})\/(\d{2})\/(\d{4})(?: (\d{2}):(\d{2}))?$/);
+  if (!m) return false;
+  const d = new Date(+m[3], +m[2] - 1, +m[1], m[4] ? +m[4] : 23, m[5] ? +m[5] : 59);
+  return d.getTime() < Date.now();
+}
+
+function pixEscapeHtml(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function pixMontarLinhas(paginas) {
+  const linhas = [];
+  for (const pg of paginas) {
+    const d = pg.dados;
+    if (!d || !d.codigos.length) {
+      if (pg.erro || (d && (d.referencia || d.valor != null))) {
+        linhas.push({ arquivo: pg.arquivo, pagina: pg.pagina, referencia: d ? d.referencia : '', valor: d ? d.valor : null,
+          codigo: '', descricao: d ? d.descricao : '', contribuinte: d ? d.contribuinte : '', cnpj: d ? d.cnpj : '',
+          validade: d ? d.validade : '', status: 'FALHA', obs: [pg.erro || 'Código Pix Copia e Cola não encontrado na página.'] });
+      }
+      continue;
+    }
+    d.codigos.forEach(br => {
+      const obs = [];
+      let valor = d.valor;
+      const valorBr = br.campos['54'] ? Math.round(parseFloat(br.campos['54']) * 100) : null;
+      if (valor == null && valorBr != null) { valor = valorBr; obs.push('Valor lido do código Pix.'); }
+      else if (valor != null && valorBr != null && valor !== valorBr) obs.push(`Valor do código Pix (${pixFormatarValor(valorBr)}) difere do valor do documento.`);
+      if (!br.crcOk) obs.push('CRC do código não confere: confira o código antes de pagar.');
+      if (!d.referencia) obs.push('Número de referência não encontrado.');
+      if (valor == null) obs.push('Valor não encontrado.');
+      if (d.codigos.length > 1) obs.push(`Página com ${d.codigos.length} códigos Pix.`);
+      if (pixValidadeVencida(d.validade)) obs.push('QR Code já expirado.');
+      linhas.push({ arquivo: pg.arquivo, pagina: pg.pagina, referencia: d.referencia, valor, codigo: br.codigo,
+        descricao: d.descricao, contribuinte: d.contribuinte, cnpj: d.cnpj, validade: d.validade,
+        status: (br.crcOk && d.referencia && valor != null) ? 'OK' : 'ATENÇÃO', obs });
+    });
+  }
+  // Duplicidades (mesmo nº de referência ou mesmo código em arquivos diferentes).
+  const porRef = {}, porCod = {};
+  linhas.forEach(l => {
+    if (l.referencia) (porRef[l.referencia] = porRef[l.referencia] || []).push(l);
+    if (l.codigo) (porCod[l.codigo] = porCod[l.codigo] || []).push(l);
+  });
+  linhas.forEach(l => {
+    const dupRef = l.referencia && porRef[l.referencia].length > 1;
+    const dupCod = l.codigo && porCod[l.codigo].length > 1;
+    if (dupRef || dupCod) {
+      const outros = (dupCod ? porCod[l.codigo] : porRef[l.referencia]).filter(o => o !== l).map(o => `${o.arquivo} p.${o.pagina}`);
+      l.obs.push(`Duplicado (${dupCod ? 'mesmo código' : 'mesmo nº de referência'}): ${outros.join(', ')}.`);
+      if (l.status === 'OK') l.status = 'ATENÇÃO';
+    }
+  });
+  return linhas;
+}
+
+function pixRender(linhas) {
+  const badge = s => s === 'OK' ? 'conc-ok' : s === 'ATENÇÃO' ? 'conc-div' : 'conc-falta';
+  const total = linhas.reduce((s, l) => s + (l.valor || 0), 0);
+  let html = '<div class="card"><h2>Códigos extraídos</h2><table class="conc-table"><thead><tr>' +
+    '<th>Arquivo</th><th>Pág.</th><th>Nº referência</th><th class="num">Valor</th><th>Pix Copia e Cola</th><th>Situação</th></tr></thead><tbody>';
+  linhas.forEach((l, i) => {
+    html += `<tr class="${l.status === 'OK' ? 'conc-tr-ok' : l.status === 'FALHA' ? 'conc-tr-falta' : ''}">` +
+      `<td>${pixEscapeHtml(l.arquivo)}<div class="conc-sub">${pixEscapeHtml(l.descricao)}</div></td>` +
+      `<td>${l.pagina}</td><td>${pixEscapeHtml(l.referencia)}</td>` +
+      `<td class="num">${pixFormatarValor(l.valor)}</td>` +
+      `<td><div class="pix-code">${pixEscapeHtml(l.codigo)}</div>` +
+      (l.codigo ? `<button class="pix-copy" onclick="pixCopiar(${i}, this)">Copiar</button>` : '') + '</td>' +
+      `<td><span class="conc-badge ${badge(l.status)}">${l.status}</span>` +
+      (l.obs.length ? `<div class="conc-sub">${l.obs.map(pixEscapeHtml).join('<br>')}</div>` : '') + '</td></tr>';
+  });
+  html += `<tr class="conc-total"><td colspan="3">Total (${linhas.filter(l => l.codigo).length} código(s))</td>` +
+    `<td class="num">${pixFormatarValor(total)}</td><td colspan="2"></td></tr></tbody></table></div>`;
+  document.getElementById('pix-result').innerHTML = html;
+}
+
+function pixCopiar(i, btn) {
+  const l = pixUltimoResultado && pixUltimoResultado[i];
+  if (!l) return;
+  const ok = () => { btn.textContent = 'Copiado'; setTimeout(() => { btn.textContent = 'Copiar'; }, 1500); };
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(l.codigo).then(ok, () => pixCopiarFallback(l.codigo, ok));
+  } else {
+    pixCopiarFallback(l.codigo, ok);
+  }
+}
+
+function pixCopiarFallback(texto, ok) {
+  const ta = document.createElement('textarea');
+  ta.value = texto;
+  document.body.appendChild(ta);
+  ta.select();
+  try { document.execCommand('copy'); ok(); } finally { ta.remove(); }
+}
+
+function pixExportar() {
+  const linhas = pixUltimoResultado;
+  if (!linhas) return;
+  const cab = ['Arquivo', 'Página', 'Número de referência', 'Valor', 'Pix Copia e Cola', 'Descrição', 'Contribuinte', 'CNPJ', 'Validade do QR Code', 'Situação', 'Observação'];
+  const aoa = [cab];
+  linhas.forEach(l => aoa.push([l.arquivo, l.pagina, l.referencia, l.valor == null ? null : l.valor / 100, l.codigo,
+    l.descricao, l.contribuinte, l.cnpj, l.validade, l.status, l.obs.join(' ')]));
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  // Nº de referência e código como texto; valor com 2 casas.
+  for (let r = 1; r < aoa.length; r++) {
+    const ref = ws[XLSX.utils.encode_cell({ r, c: 2 })];
+    if (ref) { ref.t = 's'; ref.z = '@'; }
+    const val = ws[XLSX.utils.encode_cell({ r, c: 3 })];
+    if (val && val.t === 'n') val.z = '#,##0.00';
+  }
+  ws['!cols'] = [{ wch: 28 }, { wch: 7 }, { wch: 20 }, { wch: 12 }, { wch: 80 }, { wch: 40 }, { wch: 40 }, { wch: 20 }, { wch: 18 }, { wch: 10 }, { wch: 50 }];
+  ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: aoa.length - 1, c: cab.length - 1 } }) };
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Pix');
+  const hoje = new Date();
+  const p2 = n => String(n).padStart(2, '0');
+  XLSX.writeFile(wb, `pix_copia_e_cola_${hoje.getFullYear()}-${p2(hoje.getMonth() + 1)}-${p2(hoje.getDate())}.xlsx`);
+}
+
+async function runPixExtraction() {
+  const files = Array.from(document.getElementById('pix-files').files || []);
+  const btn = document.getElementById('pix-btn');
+  document.getElementById('pix-download').innerHTML = '';
+  document.getElementById('pix-result').innerHTML = '';
+  if (!files.length) {
+    setStatus('pix', 'error', 'Selecione um ou mais arquivos PDF.');
+    return;
+  }
+  btn.disabled = true;
+  try {
+    const libs = await ensureLibrariesLoaded();
+    if (!libs.ok) throw new Error(`Bibliotecas ausentes: ${libs.missing.join(', ')}`);
+
+    const paginas = [];
+    for (let f = 0; f < files.length; f++) {
+      const file = files[f];
+      setStatus('pix', 'info', `Lendo ${file.name} (${f + 1} de ${files.length})...`);
+      try {
+        const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+        let algum = false;
+        for (let n = 1; n <= pdf.numPages; n++) {
+          const tc = await (await pdf.getPage(n)).getTextContent();
+          const dados = pixExtrairPagina(tc);
+          if (dados.codigos.length || dados.referencia || dados.valor != null) algum = true;
+          paginas.push({ arquivo: file.name, pagina: n, dados });
+        }
+        if (!algum) paginas.push({ arquivo: file.name, pagina: '-', dados: null, erro: 'Nenhum código Pix nem dados de pagamento encontrados no PDF.' });
+      } catch (e) {
+        paginas.push({ arquivo: file.name, pagina: '-', dados: null, erro: 'Não foi possível ler o PDF: ' + e.message });
+      }
+    }
+
+    const linhas = pixMontarLinhas(paginas);
+    pixUltimoResultado = linhas;
+    pixRender(linhas);
+
+    const ok = linhas.filter(l => l.status === 'OK').length;
+    const aten = linhas.filter(l => l.status === 'ATENÇÃO').length;
+    const falha = linhas.filter(l => l.status === 'FALHA').length;
+    const total = linhas.reduce((s, l) => s + (l.valor || 0), 0);
+    setStatus('pix', (aten || falha) ? 'info' : 'ok',
+      `${files.length} arquivo(s) lido(s): ${linhas.filter(l => l.codigo).length} código(s) Pix, total ${pixFormatarValor(total)}.\n` +
+      `OK: ${ok} · Atenção: ${aten} · Falha: ${falha}` + ((aten || falha) ? ' (detalhes na tabela abaixo).' : '.'));
+    if (linhas.length) {
+      document.getElementById('pix-download').innerHTML =
+        '<a href="#" class="download-link" onclick="pixExportar(); return false;">⬇ Baixar planilha (.xlsx)</a>';
+    }
+  } catch (e) {
+    console.error(e);
+    setStatus('pix', 'error', 'Erro: ' + e.message);
   } finally {
     btn.disabled = false;
   }
