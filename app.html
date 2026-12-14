@@ -3498,40 +3498,97 @@ function pixMontarLinhas(paginas) {
         status: (br.crcOk && !(br.alternativas && br.alternativas.length) && d.referencia && valor != null) ? 'OK' : 'ATENÇÃO', obs });
     });
   }
-  // Duplicidades (mesmo nº de referência ou mesmo código em arquivos diferentes).
-  const porRef = {}, porCod = {};
+  // Verificação de nº de referência repetido: compara a referência só pelos
+  // dígitos (ignora espaços, pontos e zeros à esquerda). Conta também
+  // repetições dentro do mesmo PDF (páginas diferentes).
+  const porRef = new Map(), porCod = new Map();
   linhas.forEach(l => {
-    if (l.referencia) (porRef[l.referencia] = porRef[l.referencia] || []).push(l);
-    if (l.codigo) (porCod[l.codigo] = porCod[l.codigo] || []).push(l);
+    l.refRepetidaQtd = 0;
+    l.refRepetidaOutros = [];
+    const ref = pixChaveReferencia(l.referencia);
+    if (ref) { if (!porRef.has(ref)) porRef.set(ref, []); porRef.get(ref).push(l); }
+    if (l.codigo) { if (!porCod.has(l.codigo)) porCod.set(l.codigo, []); porCod.get(l.codigo).push(l); }
   });
-  linhas.forEach(l => {
-    const dupRef = l.referencia && porRef[l.referencia].length > 1;
-    const dupCod = l.codigo && porCod[l.codigo].length > 1;
-    if (dupRef || dupCod) {
-      const outros = (dupCod ? porCod[l.codigo] : porRef[l.referencia]).filter(o => o !== l).map(o => `${o.arquivo} p.${o.pagina}`);
-      l.obs.push(`Duplicado (${dupCod ? 'mesmo código' : 'mesmo nº de referência'}): ${outros.join(', ')}.`);
+  const onde = o => `${o.arquivo} p.${o.pagina}`;
+  porRef.forEach(grupo => {
+    if (grupo.length < 2) return;
+    const codigos = new Set(grupo.map(o => o.codigo).filter(Boolean));
+    grupo.forEach(l => {
+      l.refRepetidaQtd = grupo.length;
+      l.refRepetidaOutros = grupo.filter(o => o !== l).map(onde);
+      l.obs.push(`Nº de referência repetido (${grupo.length}x): também em ${l.refRepetidaOutros.join(', ')}` +
+        (codigos.size > 1 ? ' — com códigos Pix diferentes: pague só um.' : '.'));
       if (l.status === 'OK') l.status = 'ATENÇÃO';
-    }
+    });
+  });
+  // Mesmo código Pix em mais de um lugar com referência diferente ou ausente
+  // (o caso de mesma referência já foi apontado acima).
+  porCod.forEach(grupo => {
+    if (grupo.length < 2) return;
+    grupo.forEach(l => {
+      const outros = grupo.filter(o => o !== l && !(l.refRepetidaQtd && pixChaveReferencia(o.referencia) === pixChaveReferencia(l.referencia)));
+      if (!outros.length) return;
+      l.obs.push(`Mesmo código Pix também em ${outros.map(onde).join(', ')}.`);
+      if (l.status === 'OK') l.status = 'ATENÇÃO';
+    });
   });
   return linhas;
+}
+
+function pixChaveReferencia(ref) {
+  const d = String(ref || '').replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+  return d || String(ref || '').trim().toUpperCase();
+}
+
+// Lista das referências repetidas, na ordem da primeira ocorrência.
+function pixReferenciasRepetidas(linhas) {
+  const grupos = new Map();
+  linhas.forEach(l => {
+    if (!l.refRepetidaQtd) return;
+    const k = pixChaveReferencia(l.referencia);
+    if (!grupos.has(k)) grupos.set(k, []);
+    grupos.get(k).push(l);
+  });
+  return Array.from(grupos.values()).map(g => ({
+    referencia: g[0].referencia,
+    linhas: g,
+    codigosDiferentes: new Set(g.map(l => l.codigo).filter(Boolean)).size > 1,
+    valoresDiferentes: new Set(g.map(l => l.valor)).size > 1,
+  }));
 }
 
 function pixRender(linhas) {
   const badge = s => s === 'OK' ? 'conc-ok' : s === 'ATENÇÃO' ? 'conc-div' : 'conc-falta';
   const total = linhas.reduce((s, l) => s + (l.valor || 0), 0);
-  let html = '<div class="card"><h2>Códigos extraídos</h2><table class="conc-table"><thead><tr>' +
-    '<th>Arquivo</th><th>Pág.</th><th>Nº referência</th><th class="num">Valor</th><th>Pix Copia e Cola</th><th>Situação</th></tr></thead><tbody>';
+  const reps = pixReferenciasRepetidas(linhas);
+  let html = '<div class="card"><h2>Verificação de nº de referência repetido</h2>';
+  if (!reps.length) {
+    html += '<p><span class="conc-badge conc-ok">OK</span> Nenhum número de referência aparece mais de uma vez.</p></div>';
+  } else {
+    html += `<p><span class="conc-badge conc-falta">${reps.length} referência(s) repetida(s)</span></p>` +
+      '<table class="conc-table"><thead><tr><th>Nº referência</th><th class="num">Ocorrências</th><th>Onde</th><th>Códigos Pix</th><th>Valores</th></tr></thead><tbody>';
+    reps.forEach(r => {
+      html += `<tr class="conc-tr-falta"><td>${pixEscapeHtml(r.referencia)}</td><td class="num">${r.linhas.length}</td>` +
+        `<td>${r.linhas.map(l => pixEscapeHtml(`${l.arquivo} p.${l.pagina}`)).join('<br>')}</td>` +
+        `<td>${r.codigosDiferentes ? 'diferentes' : 'iguais'}</td>` +
+        `<td>${r.valoresDiferentes ? r.linhas.map(l => pixFormatarValor(l.valor)).join(' / ') : pixFormatarValor(r.linhas[0].valor)}</td></tr>`;
+    });
+    html += '</tbody></table></div>';
+  }
+  html += '<div class="card"><h2>Códigos extraídos</h2><table class="conc-table"><thead><tr>' +
+    '<th>Arquivo</th><th>Pág.</th><th>Nº referência</th><th>Ref. repetida</th><th class="num">Valor</th><th>Pix Copia e Cola</th><th>Situação</th></tr></thead><tbody>';
   linhas.forEach((l, i) => {
     html += `<tr class="${l.status === 'OK' ? 'conc-tr-ok' : l.status === 'FALHA' ? 'conc-tr-falta' : ''}">` +
       `<td>${pixEscapeHtml(l.arquivo)}<div class="conc-sub">${pixEscapeHtml(l.descricao)}</div></td>` +
       `<td>${l.pagina}</td><td>${pixEscapeHtml(l.referencia)}</td>` +
+      `<td>${l.refRepetidaQtd ? `<span class="conc-badge conc-falta">SIM (${l.refRepetidaQtd}x)</span>` : '<span class="conc-sub">não</span>'}</td>` +
       `<td class="num">${pixFormatarValor(l.valor)}</td>` +
       `<td><div class="pix-code">${pixEscapeHtml(l.codigo)}</div>` +
       (l.codigo ? `<button class="pix-copy" onclick="pixCopiar(${i}, this)">Copiar</button>` : '') + '</td>' +
       `<td><span class="conc-badge ${badge(l.status)}">${l.status}</span>` +
       (l.obs.length ? `<div class="conc-sub">${l.obs.map(pixEscapeHtml).join('<br>')}</div>` : '') + '</td></tr>';
   });
-  html += `<tr class="conc-total"><td colspan="3">Total (${linhas.filter(l => l.codigo).length} código(s))</td>` +
+  html += `<tr class="conc-total"><td colspan="4">Total (${linhas.filter(l => l.codigo).length} código(s))</td>` +
     `<td class="num">${pixFormatarValor(total)}</td><td colspan="2"></td></tr></tbody></table></div>`;
   document.getElementById('pix-result').innerHTML = html;
 }
@@ -3558,22 +3615,24 @@ function pixCopiarFallback(texto, ok) {
 function pixExportar() {
   const linhas = pixUltimoResultado;
   if (!linhas) return;
-  const cab = ['Arquivo', 'Página', 'Número de referência', 'Valor', 'Pix Copia e Cola', 'Descrição', 'Contribuinte', 'CNPJ', 'Validade do QR Code', 'Situação', 'Observação'];
+  // Planilha de uma aba só, com as colunas pedidas, nesta ordem. Situação,
+  // observações e referências repetidas ficam na tela.
+  const cab = ['Arquivo', 'Pix Copia e Cola', 'Valor', 'Número de referência', 'Validade do QR Code'];
   const aoa = [cab];
-  linhas.forEach(l => aoa.push([l.arquivo, l.pagina, l.referencia, l.valor == null ? null : l.valor / 100, l.codigo,
-    l.descricao, l.contribuinte, l.cnpj, l.validade, l.status, l.obs.join(' ')]));
+  linhas.forEach(l => aoa.push([l.arquivo, l.codigo, l.valor == null ? null : l.valor / 100, l.referencia, l.validade]));
   const ws = XLSX.utils.aoa_to_sheet(aoa);
-  // Nº de referência e código como texto; valor com 2 casas.
+  // Valor com 2 casas; nº de referência como texto.
   for (let r = 1; r < aoa.length; r++) {
-    const ref = ws[XLSX.utils.encode_cell({ r, c: 2 })];
-    if (ref) { ref.t = 's'; ref.z = '@'; }
-    const val = ws[XLSX.utils.encode_cell({ r, c: 3 })];
+    const val = ws[XLSX.utils.encode_cell({ r, c: 2 })];
     if (val && val.t === 'n') val.z = '#,##0.00';
+    const ref = ws[XLSX.utils.encode_cell({ r, c: 3 })];
+    if (ref) { ref.t = 's'; ref.z = '@'; }
   }
-  ws['!cols'] = [{ wch: 28 }, { wch: 7 }, { wch: 20 }, { wch: 12 }, { wch: 80 }, { wch: 40 }, { wch: 40 }, { wch: 20 }, { wch: 18 }, { wch: 10 }, { wch: 50 }];
+  ws['!cols'] = [{ wch: 28 }, { wch: 80 }, { wch: 12 }, { wch: 20 }, { wch: 18 }];
   ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: aoa.length - 1, c: cab.length - 1 } }) };
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Pix');
+
   const hoje = new Date();
   const p2 = n => String(n).padStart(2, '0');
   XLSX.writeFile(wb, `pix_copia_e_cola_${hoje.getFullYear()}-${p2(hoje.getMonth() + 1)}-${p2(hoje.getDate())}.xlsx`);
@@ -3645,9 +3704,12 @@ async function runPixExtraction() {
     const aten = linhas.filter(l => l.status === 'ATENÇÃO').length;
     const falha = linhas.filter(l => l.status === 'FALHA').length;
     const total = linhas.reduce((s, l) => s + (l.valor || 0), 0);
-    setStatus('pix', (aten || falha) ? 'info' : 'ok',
+    const reps = pixReferenciasRepetidas(linhas);
+    setStatus('pix', (aten || falha || reps.length) ? 'info' : 'ok',
       `${files.length} arquivo(s) lido(s): ${linhas.filter(l => l.codigo).length} código(s) Pix, total ${pixFormatarValor(total)}.\n` +
-      `OK: ${ok} · Atenção: ${aten} · Falha: ${falha}` + ((aten || falha) ? ' (detalhes na tabela abaixo).' : '.'));
+      `OK: ${ok} · Atenção: ${aten} · Falha: ${falha}` + ((aten || falha) ? ' (detalhes na tabela abaixo).' : '.') + '\n' +
+      (reps.length ? `Nº de referência repetido: ${reps.length} referência(s), em ${reps.reduce((s, r) => s + r.linhas.length, 0)} linha(s).`
+                   : 'Nº de referência repetido: nenhum.'));
     if (linhas.length) {
       document.getElementById('pix-download').innerHTML =
         '<a href="#" class="download-link" onclick="pixExportar(); return false;">⬇ Baixar planilha (.xlsx)</a>';
