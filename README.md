@@ -49,14 +49,14 @@ O que faz:
 
 ## Pix Copia e Cola -> Excel
 
-Lê vários PDFs de solicitação de pagamento no modelo do PagTesouro ("Aguardando realização do pagamento", com "Pix Copia e Cola") e gera uma planilha `.xlsx` única, uma linha por código. A aba **Pix** tem só as colunas Arquivo, Pix Copia e Cola, Valor, Número de referência e Validade do QR Code, nessa ordem; situação e observações ficam na tela.
+Lê vários PDFs de solicitação de pagamento no modelo do PagTesouro ("Aguardando realização do pagamento", com "Pix Copia e Cola") e gera uma planilha `.xlsx` única, uma linha por código. A planilha tem uma aba só (**Pix**), com as colunas Arquivo, Pix Copia e Cola, Valor, Número de referência e Validade do QR Code, nessa ordem; situação, observações e referências repetidas ficam na tela.
 
 - **Código Pix Copia e Cola**: lido campo a campo no padrão BR Code (EMV) a partir de `000201` até o campo `63` e conferido pelo CRC16. Funciona mesmo se o código quebrar de linha no PDF.
 - **Número de referência**: linha após "Número de referência" (ou `numeroReferencia=` da URL no rodapé).
 - **Valor**: linha após "Valor total do serviço" (ou campo 54 do código, se houver).
 - Também traz descrição, contribuinte, CNPJ e validade do QR Code.
 - Aponta como **ATENÇÃO**: CRC inválido, leitura ambígua do código, referência ou valor não encontrado e duplicidades.
-- **Verificação de nº de referência repetido**: compara as referências de todos os PDFs (só os dígitos, sem zeros à esquerda), inclusive páginas do mesmo PDF. Aparece num quadro próprio na tela, na coluna "Ref. repetida" da tabela na tela e na aba **Referências repetidas** da planilha. Indica se os códigos Pix do grupo são iguais ou diferentes (diferentes = pagar só um). O mesmo código Pix com referência diferente também é apontado.
+- **Verificação de nº de referência repetido**: compara as referências de todos os PDFs (só os dígitos, sem zeros à esquerda), inclusive páginas do mesmo PDF. Aparece na tela, num quadro próprio e na coluna "Ref. repetida" da tabela. Indica se os códigos Pix do grupo são iguais ou diferentes (diferentes = pagar só um). O mesmo código Pix com referência diferente também é apontado.
 - Resultado determinístico: as linhas saem sempre na ordem natural do nome do arquivo ("(2)" antes de "(10)"), seja qual for a ordem de seleção, e a planilha não depende de data, hora, fuso ou idioma do navegador (só o nome do arquivo baixado leva a data). A validade do QR Code vai em coluna própria e não muda a situação da linha. PDF ilegível ou sem código aparece como **FALHA**.
 - Na tela, cada código tem botão **Copiar**.
 

@@ -3615,8 +3615,8 @@ function pixCopiarFallback(texto, ok) {
 function pixExportar() {
   const linhas = pixUltimoResultado;
   if (!linhas) return;
-  // Aba principal só com as colunas pedidas, nesta ordem. Situação e
-  // observações ficam na tela; referências repetidas, na aba própria.
+  // Planilha de uma aba só, com as colunas pedidas, nesta ordem. Situação,
+  // observações e referências repetidas ficam na tela.
   const cab = ['Arquivo', 'Pix Copia e Cola', 'Valor', 'Número de referência', 'Validade do QR Code'];
   const aoa = [cab];
   linhas.forEach(l => aoa.push([l.arquivo, l.codigo, l.valor == null ? null : l.valor / 100, l.referencia, l.validade]));
@@ -3633,20 +3633,6 @@ function pixExportar() {
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Pix');
 
-  const reps = pixReferenciasRepetidas(linhas);
-  const rr = [['Número de referência', 'Ocorrências', 'Arquivo', 'Página', 'Valor', 'Pix Copia e Cola', 'Códigos Pix do grupo']];
-  if (!reps.length) rr.push(['Nenhum número de referência repetido.']);
-  reps.forEach(r => r.linhas.forEach(l => rr.push([r.referencia, r.linhas.length, l.arquivo, l.pagina,
-    l.valor == null ? null : l.valor / 100, l.codigo, r.codigosDiferentes ? 'diferentes' : 'iguais'])));
-  const wsr = XLSX.utils.aoa_to_sheet(rr);
-  for (let r = 1; r < rr.length; r++) {
-    const ref = wsr[XLSX.utils.encode_cell({ r, c: 0 })];
-    if (ref && reps.length) { ref.t = 's'; ref.z = '@'; }
-    const val = wsr[XLSX.utils.encode_cell({ r, c: 4 })];
-    if (val && val.t === 'n') val.z = '#,##0.00';
-  }
-  wsr['!cols'] = [{ wch: 20 }, { wch: 12 }, { wch: 28 }, { wch: 7 }, { wch: 12 }, { wch: 80 }, { wch: 20 }];
-  XLSX.utils.book_append_sheet(wb, wsr, 'Referências repetidas');
   const hoje = new Date();
   const p2 = n => String(n).padStart(2, '0');
   XLSX.writeFile(wb, `pix_copia_e_cola_${hoje.getFullYear()}-${p2(hoje.getMonth() + 1)}-${p2(hoje.getDate())}.xlsx`);
