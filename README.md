@@ -12,6 +12,7 @@ Este repositorio roda 100% no navegador. As entradas HTML ficam na raiz do proje
 - `diarias.html` - entrada standalone de Diarias
 - `boleto-extraction.html` - entrada standalone de Extração de Boletos
 - `conciliacao-pagamentos.html` - entrada standalone de Conciliação de Pagamentos
+- `pix-copia-e-cola.html` - entrada standalone de Pix Copia e Cola → Excel
 - `vendor/js/xlsx.full.min.js`
 - `vendor/js/jszip.min.js`
 - `vendor/js/pdf.min.js`
@@ -27,6 +28,7 @@ Este repositorio roda 100% no navegador. As entradas HTML ficam na raiz do proje
 | Diaria Individual -> SCD PDF | Formulario web | PDF SCD |
 | Boletos PDF -> CSV | PDF com um boleto por pagina | CSV com codigos extraidos e status por pagina |
 | Conciliação de Pagamentos | Razão da conta bancária (`.csv`) + planilha de fluxo de caixa (`.xlsx`) | Pendências na tela + XLSX com o resultado |
+| Pix Copia e Cola -> XLSX | Um ou mais PDFs de solicitação de pagamento (PagTesouro) | Planilha única com nº de referência, valor e código Pix de cada PDF |
 | EFD-Reinf -> Receita (`reinf-sender/`, Python) | ZIP gerado pelo EFD-Reinf | Lotes assinados enviados, protocolos e recibos |
 
 ## Conciliação de Pagamentos
@@ -45,6 +47,17 @@ O que faz:
 - Aponta o que não encaixa e compara os totais: Σ processos × Σ PAGAMENTOS e Σ arrecadação × recebimentos.
 - Para linhas de PAGAMENTOS sem processo no razão (em geral pagamentos devolvidos), procura um crédito de mesmo valor em `REEMBOLSOS E DEPÓSITOS EM GERAL`, até 31 dias depois, e mostra a devolução encontrada.
 
+## Pix Copia e Cola -> Excel
+
+Lê vários PDFs de solicitação de pagamento no modelo do PagTesouro ("Aguardando realização do pagamento", com "Pix Copia e Cola") e gera uma planilha `.xlsx` única, uma linha por código.
+
+- **Código Pix Copia e Cola**: lido campo a campo no padrão BR Code (EMV) a partir de `000201` até o campo `63` e conferido pelo CRC16. Funciona mesmo se o código quebrar de linha no PDF.
+- **Número de referência**: linha após "Número de referência" (ou `numeroReferencia=` da URL no rodapé).
+- **Valor**: linha após "Valor total do serviço" (ou campo 54 do código, se houver).
+- Também traz descrição, contribuinte, CNPJ e validade do QR Code.
+- Aponta como **ATENÇÃO**: CRC inválido, referência ou valor não encontrado, QR Code já expirado e duplicidades (mesmo código ou mesmo nº de referência em mais de um arquivo). PDF ilegível ou sem código aparece como **FALHA**.
+- Na tela, cada código tem botão **Copiar**.
+
 ## Envio a Receita (reinf-sender)
 
 O envio dos XMLs da EFD-Reinf a Receita precisa de certificado A1 e conexao mTLS, o que o navegador nao faz. Para isso existe a ferramenta de linha de comando em `reinf-sender/` (Python 3.11+); ver [reinf-sender/README.md](reinf-sender/README.md). As paginas HTML continuam funcionando sem Python.
@@ -59,6 +72,7 @@ O envio dos XMLs da EFD-Reinf a Receita precisa de certificado A1 e conexao mTLS
 	- `diarias.html` para abrir somente Diarias.
 	- `boleto-extraction.html` para abrir somente Extração de Boletos.
 	- `conciliacao-pagamentos.html` para abrir somente Conciliação de Pagamentos.
+	- `pix-copia-e-cola.html` para abrir somente Pix Copia e Cola.
 3. Use a ferramenta e baixe o arquivo gerado.
 
 As entradas standalone carregam o `app.html` com a ferramenta correspondente ja selecionada em modo dedicado.
@@ -81,6 +95,7 @@ Para distribuir a aplicacao, envie:
 - `diarias.html`
 - `boleto-extraction.html`
 - `conciliacao-pagamentos.html`
+- `pix-copia-e-cola.html`
 - pasta `vendor/js/`
 
 Nao e necessario distribuir pasta `apps/`.
