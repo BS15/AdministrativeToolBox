@@ -3615,20 +3615,20 @@ function pixCopiarFallback(texto, ok) {
 function pixExportar() {
   const linhas = pixUltimoResultado;
   if (!linhas) return;
-  const cab = ['Arquivo', 'Página', 'Número de referência', 'Valor', 'Pix Copia e Cola', 'Descrição', 'Contribuinte', 'CNPJ', 'Validade do QR Code', 'Situação', 'Referência repetida', 'Ocorrências da referência', 'Outras ocorrências', 'Observação'];
+  // Aba principal só com as colunas pedidas, nesta ordem. Situação e
+  // observações ficam na tela; referências repetidas, na aba própria.
+  const cab = ['Arquivo', 'Pix Copia e Cola', 'Valor', 'Número de referência', 'Validade do QR Code'];
   const aoa = [cab];
-  linhas.forEach(l => aoa.push([l.arquivo, l.pagina, l.referencia, l.valor == null ? null : l.valor / 100, l.codigo,
-    l.descricao, l.contribuinte, l.cnpj, l.validade, l.status,
-    l.refRepetidaQtd ? 'SIM' : 'NÃO', l.refRepetidaQtd || 1, l.refRepetidaOutros.join(', '), l.obs.join(' ')]));
+  linhas.forEach(l => aoa.push([l.arquivo, l.codigo, l.valor == null ? null : l.valor / 100, l.referencia, l.validade]));
   const ws = XLSX.utils.aoa_to_sheet(aoa);
-  // Nº de referência e código como texto; valor com 2 casas.
+  // Valor com 2 casas; nº de referência como texto.
   for (let r = 1; r < aoa.length; r++) {
-    const ref = ws[XLSX.utils.encode_cell({ r, c: 2 })];
-    if (ref) { ref.t = 's'; ref.z = '@'; }
-    const val = ws[XLSX.utils.encode_cell({ r, c: 3 })];
+    const val = ws[XLSX.utils.encode_cell({ r, c: 2 })];
     if (val && val.t === 'n') val.z = '#,##0.00';
+    const ref = ws[XLSX.utils.encode_cell({ r, c: 3 })];
+    if (ref) { ref.t = 's'; ref.z = '@'; }
   }
-  ws['!cols'] = [{ wch: 28 }, { wch: 7 }, { wch: 20 }, { wch: 12 }, { wch: 80 }, { wch: 40 }, { wch: 40 }, { wch: 20 }, { wch: 18 }, { wch: 10 }, { wch: 12 }, { wch: 12 }, { wch: 40 }, { wch: 50 }];
+  ws['!cols'] = [{ wch: 28 }, { wch: 80 }, { wch: 12 }, { wch: 20 }, { wch: 18 }];
   ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: aoa.length - 1, c: cab.length - 1 } }) };
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Pix');
