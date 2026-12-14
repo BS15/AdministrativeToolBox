@@ -3360,24 +3360,43 @@ function pixSubcampos(valor) {
   return out;
 }
 
-// Procura todos os BR Codes do texto. Tenta o texto com e sem espaços nas
-// quebras (o PDF pode partir o código em vários pedaços).
-function pixEncontrarCodigos(variantes) {
+// Procura todos os BR Codes do texto. O texto vem com PIX_QUEBRA em cada
+// quebra de linha do PDF: o navegador que gerou o PDF pode quebrar o código
+// num espaço (ex.: "TESOURO|NACIONAL", e o espaço some) ou no meio de uma
+// palavra (sem espaço). Para cada quebra dentro do trecho do código, testa
+// as duas leituras (com e sem espaço) e fica com a que fecha o CRC.
+const PIX_QUEBRA = '\u0001';
+const PIX_MAX_QUEBRAS = 12;
+
+function pixLerComQuebras(trecho) {
+  const partes = trecho.split(PIX_QUEBRA);
+  const k = Math.min(partes.length - 1, PIX_MAX_QUEBRAS);
+  let primeiro = null;
+  for (let mask = 0; mask < (1 << k); mask++) {
+    let txt = partes[0];
+    for (let q = 1; q < partes.length; q++) {
+      txt += (q <= k && (mask & (1 << (q - 1)))) ? ' ' + partes[q] : partes[q];
+    }
+    const br = pixLerBrCode(txt, 0);
+    if (br && br.crcOk) return br;
+    if (br && !primeiro) primeiro = br;
+  }
+  return primeiro;
+}
+
+function pixEncontrarCodigos(textoMarcado) {
   const achados = [];
   const vistos = new Set();
-  for (const texto of variantes) {
-    let i = texto.indexOf('000201');
-    while (i >= 0) {
-      const br = pixLerBrCode(texto, i);
-      if (br && !vistos.has(br.codigo)) {
-        vistos.add(br.codigo);
-        achados.push(br);
-      }
-      i = texto.indexOf('000201', i + 1);
+  let i = textoMarcado.indexOf('000201');
+  while (i >= 0) {
+    // Um BR Code tem no máximo 512 caracteres; considera só as quebras desse trecho.
+    const br = pixLerComQuebras(textoMarcado.substr(i, 512 + PIX_MAX_QUEBRAS));
+    if (br && !vistos.has(br.codigo)) {
+      vistos.add(br.codigo);
+      achados.push(br);
     }
+    i = textoMarcado.indexOf('000201', i + 1);
   }
-  // Preferir os de CRC válido; se houver válidos, descartar inválidos que sejam
-  // variações do mesmo código.
   const validos = achados.filter(a => a.crcOk);
   return validos.length ? validos : achados;
 }
@@ -3405,9 +3424,19 @@ function pixValorDoCampo(linhas, rotulo) {
 
 function pixExtrairPagina(textContent) {
   const linhas = extractPdfTextLines(textContent);
-  const itens = (textContent.items || []).map(it => it.str || '');
-  const variantes = [itens.join(''), itens.filter(t => t.trim()).join(''), linhas.join('')];
-  const codigos = pixEncontrarCodigos(variantes);
+  // Texto da página na ordem do PDF, com PIX_QUEBRA em cada quebra de linha.
+  let textoMarcado = '';
+  let yAnterior = null;
+  for (const it of (textContent.items || [])) {
+    const y = it.transform ? it.transform[5] : null;
+    if (yAnterior != null && y != null && Math.abs(y - yAnterior) > PDF_TEXT_LINE_Y_TOLERANCE && !textoMarcado.endsWith(PIX_QUEBRA)) {
+      textoMarcado += PIX_QUEBRA;
+    }
+    textoMarcado += (it.str || '');
+    if (it.hasEOL && !textoMarcado.endsWith(PIX_QUEBRA)) textoMarcado += PIX_QUEBRA;
+    if (y != null) yAnterior = y;
+  }
+  const codigos = pixEncontrarCodigos(textoMarcado);
   const textoTodo = linhas.join('\n');
 
   let referencia = pixValorDoCampo(linhas, 'Número de referência').replace(/\s+/g, '');
