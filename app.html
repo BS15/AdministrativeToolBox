@@ -103,6 +103,8 @@
     .conc-kpis .conc-k-falta span { color: #b02a37; }
     details summary { cursor: pointer; }
     #panel-pix, body.standalone #panel-pix { max-width: 1280px; }
+    #panel-debcred, body.standalone #panel-debcred { max-width: 1280px; }
+    #panel-debcred .card h3 { font-size: 0.9rem; color: #003366; margin: 1.1rem 0 0.4rem; }
     .pix-code { font-family: ui-monospace, Consolas, monospace; font-size: 0.72rem; word-break: break-all; max-width: 520px; }
     .pix-copy { font-size: 0.72rem; padding: 0.15rem 0.5rem; cursor: pointer; border: 1px solid #ccd5e0; background: #fff; border-radius: 4px; }
   </style>
@@ -121,6 +123,7 @@
   <a href="./boleto-extraction.html">Standalone: Boletos PDF</a>
   <a href="./conciliacao-pagamentos.html">Standalone: Conciliação de Pagamentos</a>
   <a href="./pix-copia-e-cola.html">Standalone: Pix Copia e Cola</a>
+  <a href="./conciliacao-debito-credito.html">Standalone: Conciliação Débito × Crédito</a>
 </div>
 
 <div class="tabs">
@@ -130,6 +133,7 @@
   <button class="tab-btn" onclick="switchTab('boleto', this)">Boletos PDF → CSV</button>
   <button class="tab-btn" onclick="switchTab('conciliacao', this)">Conciliação de Pagamentos</button>
   <button class="tab-btn" onclick="switchTab('pix', this)">Pix Copia e Cola → Excel</button>
+  <button class="tab-btn" onclick="switchTab('debcred', this)">Conciliação Débito × Crédito</button>
 </div>
 
 <!-- ── PAINEL SISCAC ───────────────────────────────────────────────── -->
@@ -359,13 +363,28 @@
   <div id="pix-result"></div>
 </div>
 
+<!-- ── PAINEL CONCILIAÇÃO DÉBITO × CRÉDITO (razão) ─────────────────────── -->
+<div id="panel-debcred" class="panel">
+  <div class="card">
+    <h2>Conciliação Débito × Crédito do Razão</h2>
+    <label>Razão (.csv exportado do sistema contábil)</label>
+    <input type="file" id="dc-razao-file" accept=".csv,.txt" />
+    <label>Casa cada débito com um, e só um, crédito de mesmo valor (e vice-versa), dentro de cada conta. Aponta os lançamentos que ficarem sem par, com nº do lançamento, registro contábil e valor.</label>
+    <button class="run-btn" id="dc-btn" onclick="runDebitoCredito()">Conciliar débitos e créditos</button>
+    <div id="dc-status" class="status-box"></div>
+    <div id="dc-download"></div>
+  </div>
+
+  <div id="dc-result"></div>
+</div>
+
 <footer>AdministrativeToolBox · uso interno</footer>
 
 <script>
 // ═══════════════════════════════════════════════════════════════════════════
 // UI helpers
 // ═══════════════════════════════════════════════════════════════════════════
-const APP_NAMES = ['siscac', 'reinf', 'diarias', 'boleto', 'conciliacao', 'pix'];
+const APP_NAMES = ['siscac', 'reinf', 'diarias', 'boleto', 'conciliacao', 'pix', 'debcred'];
 const APP_TITLES = {
   siscac: 'Payments Report Extraction (SISCAC)',
   reinf: 'EFD-Reinf XML Generator',
@@ -373,6 +392,7 @@ const APP_TITLES = {
   boleto: 'Boleto Digitable Line Extractor',
   conciliacao: 'Conciliação de Pagamentos',
   pix: 'Pix Copia e Cola → Excel',
+  debcred: 'Conciliação Débito × Crédito',
 };
 
 function parseHashParams() {
@@ -3717,6 +3737,246 @@ async function runPixExtraction() {
   } catch (e) {
     console.error(e);
     setStatus('pix', 'error', 'Erro: ' + e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+</script>
+<script>
+// ═══════════════════════════════════════════════════════════════════════════
+// Conciliação Débito × Crédito do razão (relação biunívoca por valor)
+//
+// Lê o razão (.csv, mesmo relatório da Conciliação de Pagamentos) e, dentro de
+// cada conta, casa cada lançamento a débito com um, e só um, lançamento a
+// crédito de mesmo valor, e vice-versa. Quando há mais de um candidato de mesmo
+// valor, casa primeiro os pares com datas mais próximas (empate: nº do
+// lançamento). O que sobra fica sem par e é apontado com nº do lançamento,
+// registro contábil e valor.
+// Reaproveita os auxiliares concParseCsv, concDecodificar, concCentavos,
+// concData, concNorm, concEsc e concFmt da Conciliação de Pagamentos.
+// Valores em centavos (inteiros).
+// ═══════════════════════════════════════════════════════════════════════════
+
+let dcUltimoResultado = null;
+
+function dcLerRazao(text) {
+  const rows = concParseCsv(text, concDetectarSeparador(text));
+
+  let hIdx = -1;
+  for (let i = 0; i < Math.min(rows.length, 60); i++) {
+    const n = rows[i].map(concNorm);
+    if (n.some(c => c.startsWith('HISTORICO')) && n.some(c => c.includes('REGISTRO CONTABIL'))) { hIdx = i; break; }
+  }
+  if (hIdx < 0) throw new Error('Razão: não encontrei o cabeçalho com "Histórico" e "Registro Contábil".');
+
+  const cab = rows[hIdx].map(concNorm);
+  const col = {
+    data: cab.findIndex(c => c === 'DATA'),
+    hist: cab.findIndex(c => c.startsWith('HISTORICO')),
+    lanc: cab.findIndex(c => c.includes('LANCAMENTO')),
+    reg: cab.findIndex(c => c.includes('REGISTRO CONTABIL')),
+    deb: -1, cred: -1,
+  };
+  for (const r of [rows[hIdx], rows[hIdx + 1] || []]) {
+    r.map(concNorm).forEach((c, j) => {
+      if (c === 'DEBITO' && col.deb < 0) col.deb = j;
+      if (c === 'CREDITO' && col.cred < 0) col.cred = j;
+    });
+  }
+  if (col.data < 0 || col.lanc < 0 || col.deb < 0 || col.cred < 0) {
+    throw new Error('Razão: colunas Data / Número do Lançamento / Débito / Crédito não identificadas.');
+  }
+
+  const lerConta = r => {
+    const ci = r.findIndex(c => concNorm(c).startsWith('NUMERO DA CONTA'));
+    if (ci < 0) return null;
+    const resto = r.slice(ci + 1).map(c => String(c).trim()).filter(Boolean);
+    const di = resto.findIndex(c => concNorm(c).startsWith('DESCRICAO'));
+    const si = resto.findIndex(c => concNorm(c).startsWith('SALDO ANTERIOR'));
+    return {
+      numero: resto[0] || '',
+      descricao: di >= 0 ? (resto[di + 1] || '') : '',
+      saldoAnterior: si >= 0 ? concCentavos(resto[si + 1]) : null,
+    };
+  };
+
+  const contas = [];
+  let conta = null;
+  const novaConta = info => { conta = { ...info, lancamentos: [], totalDeb: null, totalCred: null }; contas.push(conta); };
+  for (let i = 0; i < hIdx; i++) { const c = lerConta(rows[i]); if (c) novaConta(c); }
+  if (!conta) novaConta({ numero: '', descricao: '', saldoAnterior: null });
+
+  for (let i = hIdx + 1; i < rows.length; i++) {
+    const r = rows[i];
+    const c = lerConta(r);
+    if (c) { novaConta(c); continue; }
+    const ti = r.findIndex(x => concNorm(x).startsWith('TOTAIS'));
+    if (ti >= 0) {
+      conta.totalDeb = concCentavos(r[col.deb]);
+      conta.totalCred = concCentavos(r[col.cred]);
+      continue;
+    }
+    const data = concData(r[col.data]);
+    if (!data) continue;
+    const deb = concCentavos(r[col.deb]);
+    const cred = concCentavos(r[col.cred]);
+    if (!deb && !cred) continue;
+    const base = {
+      linha: i + 1, data,
+      hist: String(r[col.hist] || '').replace(/\s+/g, ' ').trim().replace(/;\s*$/, ''),
+      lanc: String(r[col.lanc] || '').trim(),
+      reg: col.reg >= 0 ? String(r[col.reg] || '').trim() : '',
+    };
+    // Linha com débito e crédito ao mesmo tempo vira dois lançamentos.
+    if (deb) conta.lancamentos.push({ ...base, tipo: 'D', valor: deb });
+    if (cred) conta.lancamentos.push({ ...base, tipo: 'C', valor: cred });
+  }
+  return contas.filter(c => c.lancamentos.length);
+}
+
+function dcChaveLanc(l) {
+  const m = l.lanc.match(/^(\d+)\/(\d{4})$/);
+  return m ? m[2] + m[1].padStart(10, '0') : l.lanc;
+}
+
+function dcConciliarConta(conta) {
+  const porValor = new Map();
+  conta.lancamentos.forEach(l => {
+    const g = porValor.get(l.valor) || { D: [], C: [] };
+    g[l.tipo].push(l);
+    porValor.set(l.valor, g);
+  });
+
+  const pares = [], semPar = [];
+  for (const [valor, g] of porValor) {
+    const cands = [];
+    g.D.forEach((d, i) => g.C.forEach((c, j) => cands.push({ i, j, dist: concDiasEntre(d.data, c.data), k: dcChaveLanc(d) + '|' + dcChaveLanc(c) })));
+    cands.sort((a, b) => a.dist - b.dist || a.k.localeCompare(b.k));
+    const usD = new Set(), usC = new Set();
+    for (const x of cands) {
+      if (usD.has(x.i) || usC.has(x.j)) continue;
+      usD.add(x.i); usC.add(x.j);
+      pares.push({ valor, d: g.D[x.i], c: g.C[x.j], dias: x.dist });
+    }
+    g.D.forEach((d, i) => { if (!usD.has(i)) semPar.push({ ...d, qtdD: g.D.length, qtdC: g.C.length }); });
+    g.C.forEach((c, j) => { if (!usC.has(j)) semPar.push({ ...c, qtdD: g.D.length, qtdC: g.C.length }); });
+  }
+  const ord = (a, b) => a.data.localeCompare(b.data) || dcChaveLanc(a).localeCompare(dcChaveLanc(b)) || a.tipo.localeCompare(b.tipo);
+  semPar.sort(ord);
+  pares.sort((a, b) => ord(a.d.data <= a.c.data ? a.d : a.c, b.d.data <= b.c.data ? b.d : b.c));
+
+  const soma = (lista, t) => lista.filter(l => l.tipo === t).reduce((s, l) => s + l.valor, 0);
+  const somaDeb = soma(conta.lancamentos, 'D');
+  const somaCred = soma(conta.lancamentos, 'C');
+  return {
+    ...conta, pares, semPar,
+    somaDeb, somaCred,
+    semParDeb: soma(semPar, 'D'), semParCred: soma(semPar, 'C'),
+    qtdDeb: conta.lancamentos.filter(l => l.tipo === 'D').length,
+    qtdCred: conta.lancamentos.filter(l => l.tipo === 'C').length,
+  };
+}
+
+function dcObs(l) {
+  if (l.tipo === 'D') {
+    return l.qtdC ? `${l.qtdD} débitos e ${l.qtdC} crédito(s) de mesmo valor` : 'nenhum crédito com este valor';
+  }
+  return l.qtdD ? `${l.qtdC} créditos e ${l.qtdD} débito(s) de mesmo valor` : 'nenhum débito com este valor';
+}
+
+function dcRender(contas) {
+  let html = '';
+  contas.forEach(r => {
+    const titulo = [r.numero, r.descricao].filter(Boolean).join(' · ') || 'Razão';
+    const totOk = (r.totalDeb == null || r.totalDeb === r.somaDeb) && (r.totalCred == null || r.totalCred === r.somaCred);
+    const pendD = r.semPar.filter(l => l.tipo === 'D').length;
+    const pendC = r.semPar.length - pendD;
+
+    html += `<div class="card"><h2>${concEsc(titulo)}</h2>
+      <div class="conc-kpis">
+        <div><span>${r.qtdDeb}</span>débitos</div>
+        <div><span>${r.qtdCred}</span>créditos</div>
+        <div class="conc-k-ok"><span>${r.pares.length}</span>pares débito × crédito</div>
+        <div class="${pendD ? 'conc-k-falta' : 'conc-k-ok'}"><span>${pendD}</span>débitos sem crédito</div>
+        <div class="${pendC ? 'conc-k-falta' : 'conc-k-ok'}"><span>${pendC}</span>créditos sem débito</div>
+      </div>
+      <table class="conc-table"><thead><tr><th></th><th class="num">Débito</th><th class="num">Crédito</th><th class="num">Crédito − débito</th></tr></thead><tbody>
+        <tr><td>Todos os lançamentos lidos</td><td class="num">${concFmt(r.somaDeb)}</td><td class="num">${concFmt(r.somaCred)}</td><td class="num">${concFmt(r.somaCred - r.somaDeb)}</td></tr>
+        ${r.totalDeb != null ? `<tr class="${totOk ? 'conc-tr-ok' : 'conc-tr-falta'}"><td>Linha "Totais" do relatório ${totOk ? '✔ confere' : '✖ não confere com a soma lida'}</td><td class="num">${concFmt(r.totalDeb)}</td><td class="num">${concFmt(r.totalCred)}</td><td class="num">${concFmt(r.totalCred - r.totalDeb)}</td></tr>` : ''}
+        <tr class="conc-total"><td>Lançamentos sem par</td><td class="num">${concFmt(r.semParDeb)}</td><td class="num">${concFmt(r.semParCred)}</td><td class="num">${concFmt(r.semParCred - r.semParDeb)}</td></tr>
+      </tbody></table>
+      <p class="conc-sub">Os pares se anulam, então crédito − débito dos lançamentos sem par é igual ao do período inteiro.${r.saldoAnterior != null ? ` Saldo anterior da conta: ${concFmt(r.saldoAnterior)} (lançamentos de exercícios anteriores não estão no relatório e podem explicar débitos sem crédito no início do período).` : ''}</p>
+
+      <h3>Lançamentos sem par (${r.semPar.length})</h3>
+      ${r.semPar.length ? `<table class="conc-table"><thead><tr><th>Data</th><th>Nº do lançamento</th><th>Registro contábil</th><th>D/C</th><th class="num">Valor</th><th>Histórico</th><th>Observação</th></tr></thead><tbody>
+        ${r.semPar.map(l => `<tr class="conc-tr-falta"><td>${concDataBR(l.data)}</td><td><b>${concEsc(l.lanc)}</b></td><td>${concEsc(l.reg)}</td>
+          <td>${l.tipo === 'D' ? 'Débito' : 'Crédito'}</td><td class="num"><b>${concFmt(l.valor)}</b></td>
+          <td class="conc-hist">${concEsc(l.hist)}</td><td class="conc-sub">${dcObs(l)}</td></tr>`).join('')}
+      </tbody></table>` : '<p class="conc-sub">Nenhum: todo débito tem um crédito de mesmo valor e vice-versa.</p>'}
+
+      <details><summary><h3 style="display:inline">Pares encontrados (${r.pares.length})</h3></summary>
+      <table class="conc-table"><thead><tr><th class="num">Valor</th><th>Débito: data</th><th>Lançamento</th><th>Registro</th><th>Crédito: data</th><th>Lançamento</th><th>Registro</th><th class="num">Dias</th></tr></thead><tbody>
+        ${r.pares.map(p => `<tr><td class="num">${concFmt(p.valor)}</td>
+          <td>${concDataBR(p.d.data)}</td><td>${concEsc(p.d.lanc)}</td><td>${concEsc(p.d.reg)}</td>
+          <td>${concDataBR(p.c.data)}</td><td>${concEsc(p.c.lanc)}</td><td>${concEsc(p.c.reg)}</td><td class="num">${p.dias}</td></tr>`).join('')}
+      </tbody></table></details>
+    </div>`;
+  });
+  document.getElementById('dc-result').innerHTML = html;
+}
+
+function dcExportar() {
+  const contas = dcUltimoResultado;
+  if (!contas) return;
+  const v = c => c == null ? null : c / 100;
+  const wb = XLSX.utils.book_new();
+
+  const resumo = [['Conta', 'Descrição', 'Débitos', 'Créditos', 'Pares', 'Débitos sem par', 'Créditos sem par',
+    'Σ débitos', 'Σ créditos', 'Σ débitos sem par', 'Σ créditos sem par', 'Totais do relatório (D)', 'Totais do relatório (C)']];
+  contas.forEach(r => resumo.push([r.numero, r.descricao, r.qtdDeb, r.qtdCred, r.pares.length,
+    r.semPar.filter(l => l.tipo === 'D').length, r.semPar.filter(l => l.tipo === 'C').length,
+    v(r.somaDeb), v(r.somaCred), v(r.semParDeb), v(r.semParCred), v(r.totalDeb), v(r.totalCred)]));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(resumo), 'Resumo');
+
+  const sp = [['Conta', 'Data', 'Nº do lançamento', 'Registro contábil', 'D/C', 'Valor', 'Histórico', 'Observação']];
+  contas.forEach(r => r.semPar.forEach(l => sp.push([r.numero, concDataBR(l.data), l.lanc, l.reg,
+    l.tipo === 'D' ? 'Débito' : 'Crédito', v(l.valor), l.hist, dcObs(l)])));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sp), 'Sem par');
+
+  const pr = [['Conta', 'Valor', 'Data débito', 'Lançamento débito', 'Registro débito', 'Data crédito', 'Lançamento crédito', 'Registro crédito', 'Dias entre']];
+  contas.forEach(r => r.pares.forEach(p => pr.push([r.numero, v(p.valor), concDataBR(p.d.data), p.d.lanc, p.d.reg,
+    concDataBR(p.c.data), p.c.lanc, p.c.reg, p.dias])));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(pr), 'Pares');
+
+  XLSX.writeFile(wb, 'conciliacao_debito_credito.xlsx');
+}
+
+async function runDebitoCredito() {
+  const f = document.getElementById('dc-razao-file').files[0];
+  const btn = document.getElementById('dc-btn');
+  document.getElementById('dc-download').innerHTML = '';
+  if (!f) { setStatus('dc', 'error', 'Selecione o razão (.csv).'); return; }
+  btn.disabled = true;
+  try {
+    setStatus('dc', 'info', 'Lendo o razão...');
+    const contas = dcLerRazao(concDecodificar(await f.arrayBuffer())).map(dcConciliarConta);
+    if (!contas.length) throw new Error('Razão: nenhum lançamento com débito ou crédito foi encontrado.');
+    dcUltimoResultado = contas;
+    dcRender(contas);
+    const lanc = contas.reduce((s, r) => s + r.lancamentos.length, 0);
+    const pares = contas.reduce((s, r) => s + r.pares.length, 0);
+    const sem = contas.reduce((s, r) => s + r.semPar.length, 0);
+    setStatus('dc', sem ? 'info' : 'ok',
+      `${lanc} lançamentos lidos em ${contas.length} conta(s): ${pares} pares débito × crédito. ` +
+      (sem ? `${sem} lançamento(s) sem par apontado(s) abaixo.` : 'Nenhum lançamento sem par.'));
+    if (typeof XLSX !== 'undefined') {
+      document.getElementById('dc-download').innerHTML =
+        '<a href="#" class="download-link" onclick="dcExportar(); return false;">⬇ Baixar resultado (.xlsx)</a>';
+    }
+  } catch (e) {
+    console.error(e);
+    document.getElementById('dc-result').innerHTML = '';
+    setStatus('dc', 'error', 'Erro: ' + e.message);
   } finally {
     btn.disabled = false;
   }

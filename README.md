@@ -13,6 +13,7 @@ Este repositorio roda 100% no navegador. As entradas HTML ficam na raiz do proje
 - `boleto-extraction.html` - entrada standalone de Extração de Boletos
 - `conciliacao-pagamentos.html` - entrada standalone de Conciliação de Pagamentos
 - `pix-copia-e-cola.html` - entrada standalone de Pix Copia e Cola → Excel
+- `conciliacao-debito-credito.html` - entrada standalone de Conciliação Débito × Crédito
 - `vendor/js/xlsx.full.min.js`
 - `vendor/js/jszip.min.js`
 - `vendor/js/pdf.min.js`
@@ -29,6 +30,7 @@ Este repositorio roda 100% no navegador. As entradas HTML ficam na raiz do proje
 | Boletos PDF -> CSV | PDF com um boleto por pagina | CSV com codigos extraidos e status por pagina |
 | Conciliação de Pagamentos | Razão da conta bancária (`.csv`) + planilha de fluxo de caixa (`.xlsx`) | Pendências na tela + XLSX com o resultado |
 | Pix Copia e Cola -> XLSX | Um ou mais PDFs de solicitação de pagamento (PagTesouro) | Planilha única com nº de referência, valor e código Pix de cada PDF |
+| Conciliação Débito × Crédito | Razão (`.csv`) | Lançamentos sem par na tela + XLSX com pares e pendências |
 | EFD-Reinf -> Receita (`reinf-sender/`, Python) | ZIP gerado pelo EFD-Reinf | Lotes assinados enviados, protocolos e recibos |
 
 ## Conciliação de Pagamentos
@@ -46,6 +48,15 @@ O que faz:
 - **Suprimento de fundos** é regra especial, fora da soma por nº de pagamento: a soma dos lançamentos do razão com "suprimento de fundos" no histórico deve bater com a soma das linhas de PAGAMENTOS que começam com "SUPRIMENTO(S)" (ex.: `SUPRIMENTOS MÊS`).
 - Aponta o que não encaixa e compara os totais: Σ processos × Σ PAGAMENTOS e Σ arrecadação × recebimentos.
 - Para linhas de PAGAMENTOS sem processo no razão (em geral pagamentos devolvidos), procura um crédito de mesmo valor em `REEMBOLSOS E DEPÓSITOS EM GERAL`, até 31 dias depois, e mostra a devolução encontrada.
+
+## Conciliação Débito × Crédito
+
+Confere, no razão de uma conta (ex.: INSS a recolher), se cada débito tem um, e só um, crédito de mesmo valor, e vice-versa (relação biunívoca). Entrada: o mesmo razão em CSV da Conciliação de Pagamentos (colunas Data, Histórico, Número do Lançamento, Registro Contábil, Débito, Crédito).
+
+- O casamento é por valor exato, dentro de cada conta do relatório. Se houver mais de um candidato de mesmo valor, casa primeiro os pares de datas mais próximas (empate: nº do lançamento).
+- Lista os lançamentos **sem par** com data, nº do lançamento, registro contábil, débito/crédito, valor e histórico, e diz se não existe nenhum lançamento oposto com aquele valor ou se só sobrou por quantidade (ex.: 6 débitos e 5 créditos de 660,14).
+- Confere a soma lida com a linha "Totais" do relatório e mostra o saldo anterior, que explica débitos sem crédito no início do período (provisões do exercício anterior).
+- Os pares encontrados ficam numa lista recolhida na tela e na aba "Pares" do XLSX.
 
 ## Pix Copia e Cola -> Excel
 
@@ -75,6 +86,7 @@ O envio dos XMLs da EFD-Reinf a Receita precisa de certificado A1 e conexao mTLS
 	- `boleto-extraction.html` para abrir somente Extração de Boletos.
 	- `conciliacao-pagamentos.html` para abrir somente Conciliação de Pagamentos.
 	- `pix-copia-e-cola.html` para abrir somente Pix Copia e Cola.
+	- `conciliacao-debito-credito.html` para abrir somente Conciliação Débito × Crédito.
 3. Use a ferramenta e baixe o arquivo gerado.
 
 As entradas standalone carregam o `app.html` com a ferramenta correspondente ja selecionada em modo dedicado.
