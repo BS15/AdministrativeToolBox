@@ -88,6 +88,60 @@ def etapa(evento: EventoParaEnvio) -> int:
     return 1
 
 
+# Quem identifica o evento periódico dentro do período: o primeiro destes campos presente.
+CAMPOS_BENEFICIARIO = ("cnpjBenef", "cpfBenef", "cnpjPrestador", "cnpjTomador", "nrInscEstab")
+
+
+def _texto(elemento: etree._Element, nome: str) -> str:
+    for item in elemento.iter():
+        if isinstance(item.tag, str) and etree.QName(item).localname == nome:
+            return (item.text or "").strip()
+    return ""
+
+
+def chave_negocio(xml: bytes) -> str | None:
+    """Identidade do evento para a Receita, independente do ``id``: o mesmo R-1000 de inclusão do contribuinte,
+    ou o mesmo evento periódico (tipo, contribuinte, período, beneficiário). ``None`` para fechamentos e outros."""
+    elemento = _elemento_evento(EventoParaEnvio(xml))
+    if elemento is None:
+        return None
+    nome = etree.QName(elemento).localname
+    contribuinte = f"{_texto(elemento, 'tpInsc')}/{_texto(elemento, 'nrInsc')}"
+    if nome == "evtInfoContri":
+        return f"R-1000|{contribuinte}" if _texto(elemento, "iniValid") and _tem(elemento, "inclusao") else None
+    if nome in ELEMENTOS_TABELA or nome in ELEMENTOS_FECHAMENTO or nome == "evtExclusao":
+        return None
+    beneficiario = next((_texto(elemento, c) for c in CAMPOS_BENEFICIARIO if _texto(elemento, c)), "")
+    return f"{nome}|{contribuinte}|{_texto(elemento, 'perApur')}|{beneficiario}"
+
+
+def _tem(elemento: etree._Element, nome: str) -> bool:
+    return any(isinstance(i.tag, str) and etree.QName(i).localname == nome for i in elemento.iter())
+
+
+def indicativo_retificacao(xml: bytes) -> str:
+    elemento = _elemento_evento(EventoParaEnvio(xml))
+    return _texto(elemento, "indRetif") if elemento is not None else ""
+
+
+def como_retificacao(xml: bytes, recibo: str) -> bytes:
+    """Transforma o evento original (``indRetif=1``) em retificação: ``indRetif=2`` e ``nrRecibo`` logo depois."""
+    raiz = etree.fromstring(xml, _parser())
+    ind = next((i for i in raiz.iter() if isinstance(i.tag, str) and etree.QName(i).localname == "indRetif"), None)
+    if ind is None:
+        raise ValueError("Evento sem indRetif: não pode ser retificado.")
+    ind.text = "2"
+    seguinte = ind.getnext()
+    if seguinte is not None and etree.QName(seguinte).localname == "nrRecibo":
+        seguinte.text = recibo
+    else:
+        novo = etree.Element(etree.QName(etree.QName(ind).namespace, "nrRecibo"))
+        novo.text = recibo
+        novo.tail = ind.tail
+        ind.addnext(novo)
+    return etree.tostring(raiz, encoding="utf-8", xml_declaration=True)
+
+
 def eh_fechamento(evento: EventoParaEnvio) -> bool:
     return etapa(evento) == 2
 

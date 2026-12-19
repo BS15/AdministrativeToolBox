@@ -34,6 +34,10 @@ from cryptography.x509.oid import NameOID
 OID_ICP_CNPJ = x509.ObjectIdentifier("2.16.76.1.3.3")
 OID_ICP_DADOS_PF = x509.ObjectIdentifier("2.16.76.1.3.1")
 
+# Marca gravada no campo O do certificado de teste do modo simulação (``simulador.py``).
+# O cliente real recusa certificado com essa marca.
+MARCA_TESTE = "reinf-sender SIMULACAO"
+
 
 class CertificadoInvalidoError(ValueError):
     """Arquivo, senha ou conteúdo do certificado não utilizável."""
@@ -95,6 +99,12 @@ class CertificadoA1:
     @property
     def tamanho_chave(self) -> int:
         return self.chave.key_size
+
+    @property
+    def eh_teste(self) -> bool:
+        """Certificado de teste gerado pelo modo simulação (só serve para a Receita simulada)."""
+        orgs = self.certificado.subject.get_attributes_for_oid(NameOID.ORGANIZATION_NAME)
+        return any(atributo.value == MARCA_TESTE for atributo in orgs)
 
     def esta_valido(self, agora: datetime | None = None) -> bool:
         agora = agora or datetime.now(UTC)
@@ -187,4 +197,5 @@ class CertificadoA1:
             "valido_ate": self.valido_ate.isoformat(),
             "valido_agora": self.esta_valido(),
             "tamanho_chave": self.tamanho_chave,
+            "teste": self.eh_teste,
         }

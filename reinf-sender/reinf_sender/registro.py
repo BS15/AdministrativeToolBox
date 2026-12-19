@@ -16,6 +16,7 @@ from datetime import datetime
 from pathlib import Path
 
 ARQUIVO_PADRAO = "reinf-registro.sqlite3"
+ARQUIVO_SIMULACAO = "reinf-simulacao.sqlite3"  # lotes do modo simulação, nunca misturados aos reais
 
 
 def pasta_dados_padrao() -> Path:
@@ -29,10 +30,10 @@ def pasta_dados_padrao() -> Path:
     return Path(base) / "reinf-sender"
 
 
-def caminho_padrao(pasta: str | Path | None = None) -> Path:
+def caminho_padrao(pasta: str | Path | None = None, *, simulacao: bool = False) -> Path:
     pasta = Path(pasta) if pasta else pasta_dados_padrao()
     pasta.mkdir(parents=True, exist_ok=True)
-    return pasta / ARQUIVO_PADRAO
+    return pasta / (ARQUIVO_SIMULACAO if simulacao else ARQUIVO_PADRAO)
 
 # Status do lote
 MONTADO = "MONTADO"

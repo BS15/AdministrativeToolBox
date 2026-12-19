@@ -23,7 +23,7 @@ def servidor(tmp_path):
     estado.encerrar.set()
     srv.shutdown()
     srv.server_close()
-    estado.registro.fechar()
+    estado.fechar()
 
 
 def _req(estado, metodo, caminho, corpo=None, *, cookie=True, host=None, origem=True, marcador=True, chave=None):
@@ -163,7 +163,7 @@ def test_vigia_esquece_certificado_sem_nenhuma_requisicao(tmp_path, certificado)
         threading.Event().wait(0.01)
     estado.encerrar.set()
     linha.join(2)
-    estado.registro.fechar()
+    estado.fechar()
     assert estado.certificado is None
 
 
