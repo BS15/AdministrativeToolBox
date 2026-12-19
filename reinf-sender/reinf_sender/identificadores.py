@@ -3,7 +3,8 @@
 Formato (Manual do Desenvolvedor v2.8): ``ID`` + T + NNNNNNNNNNNNNN + AAAAMMDD + HHMMSS + QQQQQ
 
 - T: 1 = CNPJ, 2 = CPF
-- N: inscrição do contribuinte com zeros à esquerda até 14 posições
+- N: inscrição do contribuinte (a mesma de ``ideContri/nrInsc``, 8 ou 14 posições se CNPJ) completada
+  com zeros à DIREITA até 14 posições (Manual do Desenvolvedor, 7.2)
 - QQQQQ: sequencial que só varia entre eventos gerados no mesmo segundo
 """
 
@@ -25,7 +26,7 @@ def gerar_id_evento(tp_insc: int | str, nr_insc: str, momento: datetime, sequenc
         raise ValueError("Inscrição deve ter de 1 a 14 caracteres alfanuméricos.")
     if not 1 <= sequencial <= 99999:
         raise ValueError("Sequencial deve estar entre 1 e 99999.")
-    return f"ID{tp_insc}{inscricao.zfill(14)}{momento:%Y%m%d%H%M%S}{sequencial:05d}"
+    return f"ID{tp_insc}{inscricao.ljust(14, '0')}{momento:%Y%m%d%H%M%S}{sequencial:05d}"
 
 
 def id_valido(id_evento: str) -> bool:

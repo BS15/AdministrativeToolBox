@@ -23,8 +23,41 @@ O `.exe` é gerado pelo GitHub Actions (workflow `reinf-sender`) a cada alteraç
 2. Dê duplo clique em `reinf-sender.exe`. Abre uma janela preta (feche-a para encerrar) e o navegador com a interface.
 3. Carregue o certificado A1 (.pfx) e digite a senha.
 4. Escolha o ambiente (produção restrita para testes) e clique em **Testar conexão**.
-5. Escolha o ZIP, clique em **Validar** e depois em **Enviar à Receita**.
-6. Alguns minutos depois, clique em **Consultar lotes em processamento** para ver recibos ou ocorrências de cada evento.
+5. Escolha o ZIP e clique em **Validar e conferir valores**. Aparece a **Conferência de valores**: uma tabela por
+   tipo de evento (R-2010, R-4020, R-4010) com cada beneficiário, o período, o valor bruto, as bases e as retenções,
+   e a linha de total do período. Pontos suspeitos ficam marcados (retenção maior que a base, base maior que o bruto,
+   total do R-2010 diferente da soma das notas, INSS fora de 11% ou 3,5%, isento maior que o bruto).
+6. Compare com a planilha de controle e marque **Conferi os valores com a planilha de controle**. Só então o botão
+   **Enviar à Receita** libera. Trocar o ZIP, uma opção ou o ambiente exige validar de novo. Etapas sem valores
+   (R-1000, fechamentos) liberam depois de validar.
+7. Depois do envio a página consulta sozinha (a cada minuto; na simulação, a cada 4 s) e, quando a Receita termina,
+   abre o **comprovante** logo abaixo: contribuinte, lote, protocolo, recibo de cada evento com os valores e os
+   totais dos eventos aceitos. **Imprimir / salvar em PDF** usa o diálogo de impressão do navegador. Nada novo é
+   instalado nem gravado, e não abre outra janela. O comprovante de qualquer lote fica no botão **Comprovante** da
+   lista. Se a Receita demorar mais de 20 minutos, use **Consultar lotes em processamento** depois.
+
+Pela linha de comando, `validar` imprime a mesma conferência (valores por beneficiário e totais do período).
+
+## Modo simulação (sem certificado e sem internet)
+
+Para testar o fluxo inteiro ou demonstrá-lo antes de ter o certificado ICP-Brasil. **Nada é enviado à Receita**: os lotes vão para uma Receita simulada dentro do próprio programa, sem conexão de rede.
+
+1. Na interface, escolha **Simulação** no passo 2 (a tela fica roxa) e clique em **Usar certificado de teste**.
+2. Gere o ZIP no `efd-reinf.html` com uma das planilhas fictícias de [`simulacao/`](simulacao/) (produção restrita, `tpAmb=2`).
+3. Siga como no uso normal: Validar, Enviar, Consultar. Em alguns segundos aparecem recibos fictícios (`N-99-9999-AAMM-N`) ou ocorrências.
+
+A Receita simulada confere a assinatura de cada evento, os XSDs, `tpAmb`, o contribuinte, R-1000 vigente no período, evento repetido, período já fechado, `fechRet` do R-4099 e `dtFG` fora do período. Ocorrências dela começam com `SIM-`. As demais regras da Receita (centenas) e o aceite do certificado real só a produção restrita prova.
+
+Pela linha de comando, acrescente `--simulacao`:
+
+```
+reinf-sender gerar-certificado-teste --saida teste.pfx      (senha: simulacao)
+reinf-sender enviar    efd_reinf.zip --certificado teste.pfx --simulacao
+reinf-sender consultar               --certificado teste.pfx --simulacao
+reinf-sender listar --simulacao
+```
+
+Os lotes simulados ficam em `reinf-simulacao.sqlite3`, separados do registro real. Para recomeçar do zero, apague esse arquivo e `reinf-simulacao-receita.json` na mesma pasta. O teste de ponta a ponta (planilha → gerador → envio simulado) está em [`simulacao/teste_ponta_a_ponta.py`](simulacao/teste_ponta_a_ponta.py).
 
 ## Uso pela linha de comando
 
@@ -44,6 +77,8 @@ Sem o `.exe`, com Python 3.11+: `py -m pip install -r requirements.txt` e `py -m
 - `testar-conexao` faz só uma consulta de leitura (recibos do R-1000). Qualquer resposta HTTP prova que o certificado foi aceito. Com e-CPF, informe o CNPJ do órgão com `--nr-insc` (na interface, no campo acima de **Testar conexão**).
 - `validar` assina e confere cada evento no XSD oficial, sem enviar nada.
 - `enviar` manda uma etapa por vez: primeiro tabelas (R-1000), depois os eventos do período (R-4020, R-2010...), por fim os fechamentos (R-4099, R-2099). Depois que a etapa anterior for aceita, repita o comando com o mesmo ZIP: os eventos já registrados são ignorados e segue a próxima etapa. Enquanto um evento de etapa anterior estiver pendente (sem consulta), o envio da etapa seguinte é recusado. `--tudo` manda todas as etapas de uma vez.
+- Um R-1000 de inclusão já aceito antes não é reenviado. Um evento periódico que já tem recibo para o mesmo beneficiário e período é recusado; com `--retificar` ele vai como retificação (`indRetif=2` com o recibo original). Se o período já foi fechado, envie antes o ZIP de reabertura gerado no `efd-reinf.html`.
+- Os fechamentos (R-2099/R-4099) são recusados enquanto houver evento periódico rejeitado no mesmo arquivo, para não fechar um período incompleto. `--fechar-mesmo-com-rejeicoes` passa por cima.
 - O ambiente padrão é **2, produção restrita**. Para produção: `--ambiente 1 --confirmar-producao`, e os XMLs precisam ter sido gerados com `tpAmb=1`. Evento com `tpAmb` diferente do ambiente é recusado.
 - `consultar` busca o resultado dos lotes em processamento e mostra recibo ou ocorrências de cada evento, com o arquivo de origem.
 

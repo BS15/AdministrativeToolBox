@@ -10,8 +10,12 @@
 <body>
   <header>
     <h1>Envio EFD-Reinf</h1>
-    <p class="sub">Roda só neste computador. Conecta apenas aos servidores da Receita Federal. <span id="versao"></span></p>
+    <p class="sub"><span id="sub-texto">Roda só neste computador. Conecta apenas aos servidores da Receita Federal.</span> <span id="versao"></span></p>
   </header>
+  <div id="faixa-simulacao" role="status" hidden>
+    MODO SIMULAÇÃO: nada é enviado à Receita Federal. Os eventos vão para uma Receita simulada dentro deste
+    programa, sem internet. Protocolos e recibos são fictícios e ficam num registro separado.
+  </div>
 
   <main>
     <section id="sec-cert">
@@ -20,6 +24,7 @@
         <label>Arquivo .pfx / .p12 <input type="file" id="cert-arquivo" accept=".pfx,.p12"></label>
         <label>Senha <input type="password" id="cert-senha" autocomplete="off"></label>
         <button id="btn-cert">Carregar certificado</button>
+        <button id="btn-cert-teste" class="secundario" hidden>Usar certificado de teste (simulação)</button>
         <p class="nota">O certificado e a senha ficam só na memória deste programa e são esquecidos após 30 minutos sem uso ou ao fechar.</p>
       </div>
       <div id="cert-info" hidden>
@@ -30,6 +35,7 @@
 
     <section id="sec-ambiente">
       <h2>2. Ambiente</h2>
+      <label class="radio opcao-simulacao"><input type="radio" name="ambiente" value="S"> Simulação (nada sai deste computador)</label>
       <label class="radio"><input type="radio" name="ambiente" value="2" checked> Produção restrita (testes)</label>
       <label class="radio perigo"><input type="radio" name="ambiente" value="1"> PRODUÇÃO (declaração real)</label>
       <label>CNPJ do órgão para o teste (só se o certificado for e-CPF; vazio = CNPJ do certificado)
@@ -42,12 +48,22 @@
       <h2>3. Eventos</h2>
       <label>ZIP gerado pelo EFD-Reinf (efd-reinf.html) <input type="file" id="zip-arquivo" accept=".zip"></label>
       <label class="radio"><input type="checkbox" id="zip-tudo"> Enviar todas as etapas de uma vez (tabelas, período e fechamentos)</label>
+      <label class="radio"><input type="checkbox" id="zip-retificar"> Retificar eventos já aceitos antes (mesmo beneficiário e período: vão com indRetif=2 e o recibo original)</label>
+      <label class="radio"><input type="checkbox" id="zip-fechar-rejeicoes"> Fechar o período mesmo com eventos rejeitados</label>
       <div id="confirmar-producao" hidden>
         <label>Para enviar à PRODUÇÃO, digite PRODUCAO <input type="text" id="confirmacao" autocomplete="off"></label>
       </div>
-      <button id="btn-validar" class="secundario">Validar (não envia)</button>
-      <button id="btn-enviar">Enviar à Receita</button>
+      <button id="btn-validar" class="secundario">Validar e conferir valores (não envia)</button>
+      <button id="btn-enviar" disabled>Enviar à Receita</button>
+      <p class="nota" id="nota-enviar">Valide o ZIP e confira os valores antes de enviar.</p>
       <div id="res-eventos" class="resultado" hidden></div>
+      <div id="conferencia" hidden>
+        <h3>Conferência de valores</h3>
+        <p class="nota">O que os eventos desta etapa declaram, por beneficiário, e os totais do período. Compare com a planilha de controle.</p>
+        <div id="conferencia-tabelas"></div>
+        <label class="radio conferi"><input type="checkbox" id="conferi"> Conferi os valores com a planilha de controle</label>
+      </div>
+      <p id="acompanhamento" class="nota" role="status" hidden></p>
     </section>
 
     <section id="sec-lotes">
@@ -60,6 +76,14 @@
       </table>
       <div id="detalhe-lote" class="resultado" hidden></div>
       <p class="nota">Registro local: <span id="caminho-registro"></span></p>
+    </section>
+
+    <section id="sec-comprovante" hidden>
+      <div class="nao-imprimir">
+        <button id="btn-imprimir">Imprimir / salvar em PDF</button>
+        <button id="btn-fechar-comprovante" class="secundario">Fechar comprovante</button>
+      </div>
+      <div id="comprovante"></div>
     </section>
   </main>
 

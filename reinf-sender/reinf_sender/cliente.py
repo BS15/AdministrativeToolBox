@@ -8,18 +8,25 @@ Endpoints (Manual do Desenvolvedor v2.8):
 - envio de lote:   ``POST {base}/recepcao/lotes``
 - consulta lote:   ``GET  {base}/consulta/lotes/{protocolo}``
 - consulta recibo: ``GET  {base}/consulta/reciboevento/{evento}/{parametros}``
+
+No modo simulação (``receita_simulada``) o mesmo cliente atende tudo dentro do
+processo, pela ``ReceitaSimulada``: nenhuma conexão de rede é aberta.
 """
 
 from __future__ import annotations
 
 import ssl
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import requests
 from requests.adapters import HTTPAdapter
 
 from .certificado import CertificadoA1
 from .retorno import RetornoInvalidoError, RetornoLote, ler_retorno_lote
+
+if TYPE_CHECKING:
+    from .simulador import ReceitaSimulada
 
 URL_BASE = {
     1: "https://reinf.receita.economia.gov.br",  # produção
@@ -70,7 +77,7 @@ class RespostaHttp:
 
 
 class ReinfCliente:
-    """Cliente para um ambiente (1 = produção, 2 = produção restrita)."""
+    """Cliente para um ambiente (1 = produção, 2 = produção restrita) ou para a Receita simulada."""
 
     def __init__(
         self,
@@ -80,15 +87,31 @@ class ReinfCliente:
         ca_bundle: str | None = None,
         timeout: tuple[int, int] = TIMEOUT_PADRAO,
         sessao: requests.Session | None = None,
+        receita_simulada: ReceitaSimulada | None = None,
     ):
         ambiente = int(ambiente)
         if ambiente not in URL_BASE:
             raise ValueError("Ambiente deve ser 1 (produção) ou 2 (produção restrita).")
         self.certificado = certificado
         self.ambiente = ambiente
-        self.url_base = URL_BASE[ambiente]
+        self.simulacao = receita_simulada is not None
         self.verify: str | bool = ca_bundle or True
         self.timeout = timeout
+        if self.simulacao:
+            from .simulador import URL_SIMULACAO, sessao_simulada
+
+            if ambiente != 2:
+                raise ValueError("O modo simulação usa só eventos de teste (tpAmb=2).")
+            self.url_base = URL_SIMULACAO
+            self.sessao = sessao_simulada(receita_simulada)
+            self.sessao.headers.setdefault("User-Agent", "reinf-sender/1.0 (simulacao)")
+            return
+        if certificado.eh_teste:
+            raise ValueError(
+                "Este é o certificado de TESTE do modo simulação: a Receita não o aceita. "
+                "Use o modo simulação ou carregue o certificado A1 do órgão."
+            )
+        self.url_base = URL_BASE[ambiente]
         if sessao is None:
             sessao = requests.Session()
             # Só os dois hosts oficiais recebem o certificado; qualquer outro destino usaria

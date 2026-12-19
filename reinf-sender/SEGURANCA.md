@@ -1,6 +1,6 @@
 # reinf-sender: ficha de segurança para a TI
 
-Versão 1.1.2. Este documento descreve o que o `reinf-sender.exe` faz, com quem se comunica, o que grava e como foi construído, para avaliação e liberação pela equipe de TI.
+Versão 1.2.0. Este documento descreve o que o `reinf-sender.exe` faz, com quem se comunica, o que grava e como foi construído, para avaliação e liberação pela equipe de TI.
 
 ## Resumo
 
@@ -21,6 +21,7 @@ Versão 1.1.2. Este documento descreve o que o `reinf-sender.exe` faz, com quem 
 - O cliente HTTP tem os dois endereços da Receita fixos no código (`reinf_sender/cliente.py`). Qualquer outro destino é recusado antes da conexão, e redirecionamentos não são seguidos.
 - TLS 1.2 ou superior, com verificação do certificado do servidor. Autenticação mútua (mTLS) com o certificado A1, exigência da Receita (Manual de Orientação ao Desenvolvedor EFD-Reinf v2.8).
 - O certificado de cliente só é anexado às conexões com o host oficial do ambiente escolhido.
+- **Modo simulação** (opcional, para testes e demonstração): o cliente aponta para `https://receita-simulada.reinf-sender.invalid`, um domínio `.invalid` que por norma nunca existe em DNS (RFC 6761), e a sessão HTTP desse modo só tem um adaptador que responde dentro do próprio processo (`reinf_sender/simulador.py`): nenhum socket é aberto e nenhum proxy do sistema é usado. Os testes automatizados conferem isso bloqueando qualquer conexão durante um envio simulado.
 - Para liberar em firewall/proxy: saída HTTPS para os dois hosts acima. Se o proxy fizer inspeção TLS, aponte `REINF_CA_BUNDLE` para a cadeia PEM confiável. A autenticação mútua pode não funcionar através de inspeção TLS; nesse caso, libere os dois hosts sem inspeção.
 
 ## Interface local
@@ -42,6 +43,7 @@ O `.exe` abre uma página no navegador padrão, servida pelo próprio programa:
 - O usuário escolhe o `.pfx` e digita a senha a cada sessão. Nenhum dos dois é gravado em disco, em log ou no registro.
 - O certificado fica só na memória e é descartado ao clicar em "Esquecer certificado", após 30 minutos sem uso (conferido a cada 30 segundos, mesmo sem ninguém usar a interface), ou ao fechar o programa. "Descartar" significa soltar a referência: o Python não consegue zerar a memória, então cópias podem permanecer na RAM do processo até serem sobrescritas (ver Riscos residuais).
 - O módulo TLS do Python só lê a chave de arquivo. Por isso, a cada conexão, a chave é gravada por alguns milissegundos numa subpasta aleatória da pasta temporária do usuário (`%TEMP%`, protegida pelas permissões do próprio usuário), **cifrada** (PKCS#8 com senha aleatória de 256 bits que existe só na memória), e apagada logo após a leitura. A chave nunca toca o disco em claro.
+- Modo simulação: o programa pode gerar um certificado **de teste**, autoassinado, sem valor legal, marcado no titular (`O=reinf-sender SIMULACAO`). Na interface ele é criado só na memória; pela linha de comando (`gerar-certificado-teste`) é gravado onde o usuário pedir. O cliente real (produção restrita ou produção) recusa esse certificado antes de qualquer conexão.
 - Modo linha de comando: a senha é pedida no terminal sem eco, ou lida da variável `REINF_CERT_SENHA` se o usuário a definir.
 
 ## Arquivos e entradas
@@ -58,7 +60,9 @@ O `.exe` abre uma página no navegador padrão, servida pelo próprio programa:
 - Ambiente padrão é produção restrita (testes). Produção exige escolha explícita e digitar `PRODUCAO` na confirmação.
 - Evento cujo `tpAmb` não corresponde ao ambiente escolhido é recusado.
 - Um evento já registrado (mesmo `id`) nunca é reenviado.
-- Envio por etapas (tabelas, eventos do período, fechamentos), para não fechar o período antes de os eventos serem aceitos.
+- Envio por etapas (tabelas, eventos do período, fechamentos), para não fechar o período antes de os eventos serem aceitos. Os fechamentos são recusados se algum evento periódico do mesmo arquivo foi rejeitado, salvo confirmação explícita.
+- Evento que já tem recibo para o mesmo beneficiário e período só é reenviado como retificação, com escolha explícita do operador; R-1000 já aceito não é reenviado.
+- Modo simulação: faixa e cabeçalho roxos com o aviso "nada é enviado à Receita Federal", ocorrências com prefixo `SIM-`, recibos fictícios no formato `N-99-9999-AAMM-N` e um registro separado (`reinf-simulacao.sqlite3`), para que um envio simulado nunca se misture aos recibos reais nem impeça o envio real do mesmo evento. A simulação só aceita eventos com `tpAmb=2`.
 
 ## Cadeia de construção (supply chain)
 

@@ -39,3 +39,5 @@ web/vendor/pyodide/
 *.p12
 *.pem
 reinf-registro.sqlite3
+reinf-simulacao.sqlite3
+reinf-simulacao-receita.json
