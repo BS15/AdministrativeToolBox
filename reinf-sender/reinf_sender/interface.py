@@ -174,7 +174,10 @@ def _eventos(estado: Estado, dados: dict):
     reg = estado.registro_de(_ambiente(dados))
     try:
         eventos = entrada.ler_zip(io.BytesIO(conteudo), nome)
-        return operacoes.selecionar_por_etapa(eventos, bool(dados.get("tudo")), reg)
+        return operacoes.selecionar_por_etapa(
+            eventos, bool(dados.get("tudo")), reg,
+            retificar=bool(dados.get("retificar")), fechar_com_rejeicoes=bool(dados.get("fechar_com_rejeicoes")),
+        )
     except (ValueError, TransmissaoError) as exc:
         raise ErroApi(str(exc)) from exc
 

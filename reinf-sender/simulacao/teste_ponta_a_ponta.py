@@ -1,13 +1,17 @@
 """Teste de ponta a ponta do modo simulação: planilha de controle → gerador (app.html) → ZIP → reinf-sender.
 
-Etapas, para cada planilha fictícia desta pasta:
+Cada cenário gera ZIPs no ``app.html`` (o mesmo gerador que o ``efd-reinf.html`` mostra), num
+Chromium sem janela, como o operador faria, e envia cada ZIP à Receita simulada etapa por etapa
+(tabelas, periódicos, fechamentos), consultando os lotes até os recibos. Também confere se os
+valores da planilha chegaram aos XMLs.
 
-1. abre o ``app.html`` (o mesmo gerador que o ``efd-reinf.html`` mostra) num Chromium sem janela,
-   roda o pré-check e gera o ZIP, como o operador faria;
-2. confere se os valores da planilha chegaram aos XMLs (valor tributável, retenções);
-3. assina, valida no XSD e envia cada etapa (tabelas, periódicos, fechamentos) à Receita
-   simulada, consultando os lotes até os recibos;
-4. gera o mesmo ZIP de novo e reenvia, como num segundo mês com o mesmo R-1000.
+Cenários:
+
+1. cada planilha sozinha, de um contribuinte novo;
+2. um mês com três planilhas do mesmo contribuinte (fechamento só na última; o R-1000 repetido
+   é pulado pelo sender);
+3. correção depois do fechamento: ZIP de reabertura, depois a planilha de novo sem R-1000,
+   enviada como retificação, e o fechamento outra vez.
 
 Nada sai do computador: o gerador roda num servidor local em 127.0.0.1 e o reinf-sender usa
 a Receita simulada (sem rede). Uso, na pasta ``reinf-sender``:
@@ -16,8 +20,7 @@ a Receita simulada (sem rede). Uso, na pasta ``reinf-sender``:
     py -m playwright install chromium        (uma vez)
     py simulacao/teste_ponta_a_ponta.py [--relatorio saida.md] [--chromium caminho/do/chrome]
 
-Sai com código 1 se alguma etapa falhar ou algum evento for rejeitado: é o resultado esperado
-enquanto houver erros no gerador; o relatório diz quais.
+Sai com código 1 se algum passo terminar diferente do esperado.
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ import sys
 import tempfile
 import threading
 import zipfile
+from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 
@@ -45,12 +49,39 @@ from reinf_sender import CertificadoA1, ReinfCliente, entrada, operacoes, regist
 
 CONTRIBUINTE = {"cnpj": simulador.CNPJ_FICTICIO, "razao": "CONSELHO FICTICIO DE TESTE", "cpf": "11144477735",
                 "class_trib": "85", "mes": "11", "ano": "2026"}
-PLANILHAS = [
-    "planilha-ficticia-federais-pj.xlsx",  # leiaute do Gui: Federais PJ (R-4020)
-    "planilha-ficticia-inss.xlsx",  # leiaute do Gui: INSS (R-2010)
-    "planilha-ficticia-retencoes-pf.xlsx",  # leiaute do Gui: Retenções PF (R-4010)
-    "planilha-ficticia-modelo-gerador.xlsx",  # modelo do próprio gerador: R-2010/R-2099 e R-4020/R-4099
-]
+TP_SERVICO_PADRAO = "100000001"  # Tabela 06: limpeza, conservação ou zeladoria
+NATREND_PF = "10002"  # Tabela 01: trabalho sem vínculo empregatício (ex.: conselheiros)
+FEDERAIS = "planilha-ficticia-federais-pj.xlsx"
+INSS = "planilha-ficticia-inss.xlsx"
+PF = "planilha-ficticia-retencoes-pf.xlsx"
+MODELO = "planilha-ficticia-modelo-gerador.xlsx"
+
+
+@dataclass
+class Passo:
+    descricao: str
+    planilha: str | None  # None = ZIP de reabertura
+    fechamento: str = "0"  # "0", "nenhum" ou "reabrir"
+    incluir_r1000: bool = True
+    retificar: bool = False
+    resultado: dict = field(default_factory=dict)
+
+
+def cenarios() -> list[tuple[str, list[Passo]]]:
+    return [
+        *[(f"Planilha sozinha: {nome}", [Passo("gerar e enviar", nome)]) for nome in (FEDERAIS, INSS, PF, MODELO)],
+        ("Um mês com três planilhas do mesmo contribuinte", [
+            Passo("Federais PJ, sem fechamento", FEDERAIS, fechamento="nenhum"),
+            Passo("Retenções PF, sem fechamento (R-1000 repetido no ZIP)", PF, fechamento="nenhum"),
+            Passo("INSS, com fechamento", INSS),
+        ]),
+        ("Correção depois do fechamento", [
+            Passo("Federais PJ, envio completo", FEDERAIS),
+            Passo("ZIP de reabertura do período (R-4099 fechRet=1)", None, fechamento="reabrir"),
+            Passo("Federais PJ de novo, sem R-1000, como retificação, e fechamento", FEDERAIS,
+                  incluir_r1000=False, retificar=True),
+        ]),
+    ]
 
 
 # ----------------------------------------------------------------- gerador
@@ -59,44 +90,55 @@ class _Silencioso(http.server.SimpleHTTPRequestHandler):
         pass
 
 
-def gerar_zips(planilhas: list[Path], chromium: str | None, repeticoes: int = 1) -> dict:
-    """Roda o gerador no navegador; devolve {planilha: {"precheck", "status", "zips": [bytes...]}}."""
-    servidor = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(_Silencioso, directory=RAIZ_REPO))
-    threading.Thread(target=servidor.serve_forever, daemon=True).start()
-    url = f"http://127.0.0.1:{servidor.server_address[1]}/app.html#app=reinf&standalone=1"
-    resultado = {}
-    try:
-        with sync_playwright() as p:
-            navegador = p.chromium.launch(executable_path=chromium) if chromium else p.chromium.launch()
-            for planilha in planilhas:
-                pagina = navegador.new_page(accept_downloads=True)
-                pagina.goto(url)
-                pagina.set_input_files("#reinf-file", str(planilha))
-                pagina.fill("#reinf-cnpj", CONTRIBUINTE["cnpj"])
-                pagina.fill("#reinf-razao", CONTRIBUINTE["razao"])
-                pagina.fill("#reinf-cpf-ctt", CONTRIBUINTE["cpf"])
-                pagina.select_option("#reinf-class-trib", CONTRIBUINTE["class_trib"])
-                pagina.fill("#reinf-mes", CONTRIBUINTE["mes"])
-                pagina.fill("#reinf-ano", CONTRIBUINTE["ano"])
+class Gerador:
+    """O ``app.html`` aberto num Chromium sem janela, servido de 127.0.0.1."""
+
+    def __init__(self, chromium: str | None):
+        self.servidor = http.server.ThreadingHTTPServer(
+            ("127.0.0.1", 0), functools.partial(_Silencioso, directory=RAIZ_REPO)
+        )
+        threading.Thread(target=self.servidor.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.servidor.server_address[1]}/app.html#app=reinf&standalone=1"
+        self.playwright = sync_playwright().start()
+        launch = self.playwright.chromium.launch
+        self.navegador = launch(executable_path=chromium) if chromium else launch()
+
+    def fechar(self):
+        self.navegador.close()
+        self.playwright.stop()
+        self.servidor.shutdown()
+
+    def gerar(self, passo: Passo) -> dict:
+        pagina = self.navegador.new_page(accept_downloads=True)
+        try:
+            pagina.goto(self.url)
+            if passo.planilha:
+                pagina.set_input_files("#reinf-file", str(PASTA / passo.planilha))
+            pagina.fill("#reinf-cnpj", CONTRIBUINTE["cnpj"])
+            pagina.fill("#reinf-razao", CONTRIBUINTE["razao"])
+            pagina.fill("#reinf-cpf-ctt", CONTRIBUINTE["cpf"])
+            pagina.select_option("#reinf-class-trib", CONTRIBUINTE["class_trib"])
+            pagina.fill("#reinf-mes", CONTRIBUINTE["mes"])
+            pagina.fill("#reinf-ano", CONTRIBUINTE["ano"])
+            pagina.fill("#reinf-tp-servico", TP_SERVICO_PADRAO)
+            pagina.select_option("#reinf-natrend-pf", NATREND_PF)
+            pagina.select_option("#reinf-fechamento", passo.fechamento)
+            pagina.set_checked("#reinf-incluir-r1000", passo.incluir_r1000)
+            precheck = ""
+            if passo.planilha:
                 pagina.click("#reinf-precheck-btn")
                 pagina.wait_for_function("document.getElementById('reinf-status').innerText.trim().length > 0")
-                item = {"precheck": pagina.inner_text("#reinf-status").strip(), "zips": [], "status": ""}
-                for _ in range(repeticoes):
-                    pagina.wait_for_timeout(1100)  # ids dos eventos levam o segundo da geração
-                    try:
-                        with pagina.expect_download(timeout=8000) as download:
-                            pagina.click("#reinf-btn")
-                        item["zips"].append(Path(download.value.path()).read_bytes())
-                    except Exception:  # noqa: BLE001 - sem download = o gerador recusou a planilha
-                        break
-                    finally:
-                        item["status"] = pagina.inner_text("#reinf-status").strip()
-                resultado[planilha.name] = item
-                pagina.close()
-            navegador.close()
-    finally:
-        servidor.shutdown()
-    return resultado
+                precheck = pagina.inner_text("#reinf-status").strip()
+            pagina.wait_for_timeout(1100)  # ids dos eventos levam o segundo da geração
+            try:
+                with pagina.expect_download(timeout=8000) as download:
+                    pagina.click("#reinf-btn")
+                conteudo = Path(download.value.path()).read_bytes()
+            except Exception:  # noqa: BLE001 - sem download = o gerador recusou a planilha
+                conteudo = None
+            return {"precheck": precheck, "status": pagina.inner_text("#reinf-status").strip(), "zip": conteudo}
+        finally:
+            pagina.close()
 
 
 # ------------------------------------------------------------ fidelidade
@@ -127,15 +169,15 @@ def totais_planilha(planilha: Path) -> dict[str, Decimal]:
 
 # ------------------------------------------------------------- reinf-sender
 def enviar_simulado(conteudo_zip: bytes, nome: str, cert: CertificadoA1, reg: registro.Registro,
-                    receita: simulador.ReceitaSimulada) -> dict:
+                    receita: simulador.ReceitaSimulada, retificar: bool) -> dict:
     cliente = ReinfCliente(cert, 2, receita_simulada=receita)
     eventos = entrada.ler_zip(io.BytesIO(conteudo_zip), nome)
     validacao = operacoes.validar(eventos, cliente)
     rodadas = []
     for _ in range(4):  # tabelas, periódicos, fechamentos (+1 de folga)
         try:
-            selecionados, aviso = operacoes.selecionar_por_etapa(eventos, False, reg)
-        except ValueError as exc:  # TransmissaoError: nada mais a enviar
+            selecionados, aviso = operacoes.selecionar_por_etapa(eventos, False, reg, retificar=retificar)
+        except ValueError as exc:  # TransmissaoError: nada mais a enviar, ou envio recusado
             rodadas.append({"fim": str(exc)})
             break
         try:
@@ -148,53 +190,72 @@ def enviar_simulado(conteudo_zip: bytes, nome: str, cert: CertificadoA1, reg: re
     return {"validacao": validacao, "rodadas": rodadas}
 
 
+def _terminou_bem(envio: dict) -> bool:
+    eventos = [e for r in envio["rodadas"] for lote in r.get("lotes", []) for e in lote.get("eventos", [])]
+    fim = envio["rodadas"][-1].get("fim", "")
+    return (
+        bool(eventos)
+        and all(v["ok"] for v in envio["validacao"])
+        and all(e["status"] == registro.ACEITO for e in eventos)
+        and not any("erro" in r for r in envio["rodadas"])
+        and ("já foram enviados antes" in fim or "Nada mais a enviar" in fim)
+    )
+
+
 # ---------------------------------------------------------------- relatório
-def relatorio(planilhas: list[Path], gerados: dict, envios: dict) -> tuple[str, bool]:
-    linhas = ["# Teste de ponta a ponta: planilha → gerador → reinf-sender (simulação)", ""]
-    ok = True
-    for planilha in planilhas:
-        item = gerados[planilha.name]
-        linhas += [f"## {planilha.name}", "", "**Pré-check do gerador:**", "", "```", item["precheck"], "```", ""]
-        if not item["zips"]:
-            ok = False
-            linhas += [f"**Gerador não produziu ZIP:** {item['status']}", ""]
-            continue
-        linhas += ["**Valores planilha × XML:**", ""]
-        for campo, valor in totais_planilha(planilha).items():
-            linhas.append(f"- planilha `{campo}`: {valor:.2f}")
-        for campo, valor in sorted(totais_xml(item["zips"][0]).items()):
-            linhas.append(f"- XML `{campo}`: {valor:.2f}")
+def _linhas_passo(passo: Passo) -> tuple[list[str], bool]:
+    r = passo.resultado
+    linhas = [f"### {passo.descricao}", ""]
+    if r.get("precheck"):
+        linhas += ["Pré-check do gerador:", "", "```", r["precheck"], "```", ""]
+    if not r.get("zip"):
+        return linhas + [f"**Gerador não produziu ZIP:** {r.get('status')}", ""], False
+    if passo.planilha:
+        linhas += ["Valores planilha × XML:", ""]
+        linhas += [f"- planilha `{c}`: {v:.2f}" for c, v in totais_planilha(PASTA / passo.planilha).items()]
+        linhas += [f"- XML `{c}`: {v:.2f}" for c, v in sorted(totais_xml(r["zip"]).items())]
         linhas.append("")
-        for rodada_n, envio in enumerate(envios[planilha.name], start=1):
-            titulo = "primeiro envio" if rodada_n == 1 else "mesma planilha gerada e reenviada (ex.: após correção)"
-            linhas += [f"### Envio simulado: {titulo}", "", "Validação local (assinatura + XSD):", ""]
-            for v in envio["validacao"]:
-                detalhe = v["origem"] if v["ok"] else v["erro"]
-                linhas.append(f"- {'OK  ' if v['ok'] else 'ERRO'} {v['tipo'] or ''} {detalhe}")
-                ok = ok and v["ok"]
-            linhas.append("")
-            for rodada in envio["rodadas"]:
-                if "fim" in rodada:
-                    linhas.append(f"- Fim: {rodada['fim']}")
-                    continue
-                if rodada.get("aviso"):
-                    linhas.append(f"- Aviso do sender: {rodada['aviso']}")
-                if "erro" in rodada:
-                    ok = False
-                    linhas.append(f"- **Envio recusado pelo sender:** {rodada['erro']}")
-                    continue
-                for lote in rodada["lotes"]:
-                    linhas.append(f"- Lote {lote['id']} ({lote['protocolo']}): {lote['status']}")
-                    for evento in lote.get("eventos", []):
-                        ok = ok and evento["status"] == registro.ACEITO
-                        linhas.append(f"  - {evento['status']} {evento['tipo']} {evento['origem'].split('!')[-1]} "
-                                      f"recibo={evento['recibo'] or '-'}")
-                        for o in evento["ocorrencias"]:
-                            tipo = "aviso" if str(o.get("tipo")) == "2" else "erro"
-                            linhas.append(f"    - {tipo} [{o['codigo']}] {o['descricao']}")
-            linhas.append("")
-    linhas.append(f"**Resultado:** {'tudo aceito' if ok else 'há falhas (ver acima)'}")
-    return "\n".join(linhas) + "\n", ok
+    envio = r["envio"]
+    linhas.append("Validação local (assinatura + XSD): " + (
+        "todos OK" if all(v["ok"] for v in envio["validacao"]) else "com erros"))
+    linhas += [f"- ERRO {v['erro']}" for v in envio["validacao"] if not v["ok"]]
+    linhas.append("")
+    for rodada in envio["rodadas"]:
+        if "fim" in rodada:
+            linhas.append(f"- Fim: {rodada['fim']}")
+            continue
+        if rodada.get("aviso"):
+            linhas.append(f"- Aviso do sender: {rodada['aviso']}")
+        if "erro" in rodada:
+            linhas.append(f"- **Envio recusado pelo sender:** {rodada['erro']}")
+            continue
+        for lote in rodada["lotes"]:
+            linhas.append(f"- Lote {lote['id']} ({lote['protocolo']}): {lote['status']}")
+            for evento in lote.get("eventos", []):
+                origem = evento["origem"].split("!")[-1]
+                linhas.append(f"  - {evento['status']} {evento['tipo']} {origem} recibo={evento['recibo'] or '-'}")
+                for o in evento["ocorrencias"]:
+                    tipo = "aviso" if str(o.get("tipo")) == "2" else "erro"
+                    linhas.append(f"    - {tipo} [{o['codigo']}] {o['descricao']}")
+    linhas.append("")
+    ok = _terminou_bem(envio)
+    linhas += [f"Resultado do passo: {'OK' if ok else 'FALHOU'}", ""]
+    return linhas, ok
+
+
+def relatorio(executados: list[tuple[str, list[Passo]]]) -> tuple[str, bool]:
+    linhas = ["# Teste de ponta a ponta: planilha → gerador → reinf-sender (simulação)", ""]
+    resumo, tudo_ok = [], True
+    for titulo, passos in executados:
+        linhas += [f"## {titulo}", ""]
+        ok_cenario = True
+        for passo in passos:
+            bloco, ok = _linhas_passo(passo)
+            linhas += bloco
+            ok_cenario = ok_cenario and ok
+        resumo.append(f"- {'OK    ' if ok_cenario else 'FALHOU'} {titulo}")
+        tudo_ok = tudo_ok and ok_cenario
+    return "\n".join(["# Resumo", "", *resumo, "", *linhas]) + "\n", tudo_ok
 
 
 def main() -> int:
@@ -203,26 +264,26 @@ def main() -> int:
     parser.add_argument("--chromium", help="Caminho de um Chromium/Chrome, se o do Playwright não estiver instalado.")
     args = parser.parse_args()
 
-    planilhas = [PASTA / nome for nome in PLANILHAS]
-    gerados = gerar_zips(planilhas, args.chromium, repeticoes=2)
     senha = "simulacao"
     cert = CertificadoA1.de_bytes(simulador.gerar_certificado_teste(senha=senha), senha)
-    envios = {}
-    with tempfile.TemporaryDirectory(prefix="reinf-e2e-") as pasta:
-        for planilha in planilhas:
-            item = gerados[planilha.name]
-            if not item["zips"]:
-                continue
-            # Um contribuinte "novo" na Receita simulada para cada planilha; os dois envios compartilham o estado.
-            base = Path(pasta) / planilha.stem
-            reg = registro.Registro(base.with_suffix(".sqlite3"))
-            receita = simulador.ReceitaSimulada(base.with_suffix(".json"), segundos_processamento=0)
-            envios[planilha.name] = [
-                enviar_simulado(conteudo, f"{planilha.stem}-{n}.zip", cert, reg, receita)
-                for n, conteudo in enumerate(item["zips"], start=1)
-            ]
-            reg.fechar()
-    texto, ok = relatorio(planilhas, gerados, envios)
+    executados = cenarios()
+    gerador = Gerador(args.chromium)
+    try:
+        with tempfile.TemporaryDirectory(prefix="reinf-e2e-") as pasta:
+            for n, (_, passos) in enumerate(executados):
+                # Cada cenário é um contribuinte "novo": registro e Receita simulada próprios.
+                reg = registro.Registro(Path(pasta) / f"cenario{n}.sqlite3")
+                receita = simulador.ReceitaSimulada(Path(pasta) / f"cenario{n}.json", segundos_processamento=0)
+                for m, passo in enumerate(passos):
+                    passo.resultado = gerador.gerar(passo)
+                    if passo.resultado["zip"]:
+                        passo.resultado["envio"] = enviar_simulado(
+                            passo.resultado["zip"], f"cenario{n}-passo{m}.zip", cert, reg, receita, passo.retificar
+                        )
+                reg.fechar()
+    finally:
+        gerador.fechar()
+    texto, ok = relatorio(executados)
     if args.relatorio:
         Path(args.relatorio).write_text(texto, encoding="utf-8")
     print(texto)

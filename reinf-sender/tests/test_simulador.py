@@ -169,7 +169,7 @@ def test_lote_malformado_nao_e_recebido(receita):
 def test_fluxo_completo_aceito(cert_teste, receita, reg):
     eventos = _enviar_e_consultar([r1000(), r4020(), r4099()], cert_teste, receita, reg)
     assert {e["status"] for e in eventos.values()} == {registro.ACEITO}
-    assert all(e["recibo"].startswith("SIM-") for e in eventos.values())
+    assert all(simulador.MARCA_RECIBO in e["recibo"] for e in eventos.values())
     assert reg.lotes()[0]["status"] == registro.PROCESSADO
 
 
@@ -306,3 +306,54 @@ def test_adaptador_simulado_monta_resposta(receita):
     resposta = sessao.get(simulador.URL_SIMULACAO + "/consulta/lotes/inexistente")
     assert isinstance(resposta, requests.Response) and resposta.status_code == 404
     assert base64.b64encode(resposta.content)  # corpo XML presente
+
+
+# ------------------------------------------------------------------ reenvio, retificação e fechamento
+def _rodada(eventos, cert, receita, reg, **opcoes):
+    """Seleciona a próxima etapa como a CLI/interface, envia e consulta."""
+    from reinf_sender import operacoes
+
+    cliente = ReinfCliente(cert, 2, receita_simulada=receita)
+    selecionados, aviso = operacoes.selecionar_por_etapa(
+        [EventoParaEnvio(x, f"ev{i}") for i, x in enumerate(eventos)], False, reg, **opcoes
+    )
+    operacoes.enviar(selecionados, cliente, reg, confirmar_producao=False)
+    operacoes.consultar(cliente, reg)
+    return selecionados, aviso
+
+
+def test_id_completa_inscricao_com_zeros_a_direita():
+    assert gerar_id_evento(1, RAIZ, MOMENTO, 1) == f"ID1{RAIZ}000000{MOMENTO:%Y%m%d%H%M%S}00001"
+
+
+def test_r1000_ja_aceito_nao_e_reenviado(cert_teste, receita, reg):
+    _rodada([r1000()], cert_teste, receita, reg)
+    selecionados, aviso = _rodada([r1000(seq=20), r4020(seq=21)], cert_teste, receita, reg)
+    assert [e.referencia_origem for e in selecionados] == ["ev1"] and "R-1000" in aviso
+
+
+def test_evento_ja_aceito_exige_retificacao(cert_teste, receita, reg):
+    from reinf_sender.transmissao import TransmissaoError
+
+    _rodada([r1000(), r4020()], cert_teste, receita, reg)  # etapa 0
+    _rodada([r1000(), r4020()], cert_teste, receita, reg)  # etapa 1
+    with pytest.raises(TransmissaoError, match="retificação"):
+        _rodada([r4020(seq=30)], cert_teste, receita, reg)
+    selecionados, aviso = _rodada([r4020(seq=30)], cert_teste, receita, reg, retificar=True)
+    recibo_original = reg.evento(_id(2))["recibo"]
+    assert f"<indRetif>2</indRetif><nrRecibo>{recibo_original}</nrRecibo>".encode() in selecionados[0].xml
+    evento = reg.evento(_id(30))
+    assert evento["status"] == registro.ACEITO and "retificação" in aviso
+
+
+def test_fechamento_bloqueado_com_periodico_rejeitado(cert_teste, receita, reg):
+    from reinf_sender.transmissao import TransmissaoError
+
+    eventos = [r1000(), r4020(dt_fg="2026-10-01"), r4099()]  # dtFG fora do período: R-4020 rejeitado
+    _rodada(eventos, cert_teste, receita, reg)
+    _rodada(eventos, cert_teste, receita, reg)
+    assert reg.evento(_id(2))["status"] == registro.REJEITADO
+    with pytest.raises(TransmissaoError, match="incompleto"):
+        _rodada(eventos, cert_teste, receita, reg)
+    _rodada(eventos, cert_teste, receita, reg, fechar_com_rejeicoes=True)
+    assert reg.evento(_id(3))["status"] == registro.ACEITO

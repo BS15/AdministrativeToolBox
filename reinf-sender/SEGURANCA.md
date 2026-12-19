@@ -60,8 +60,9 @@ O `.exe` abre uma página no navegador padrão, servida pelo próprio programa:
 - Ambiente padrão é produção restrita (testes). Produção exige escolha explícita e digitar `PRODUCAO` na confirmação.
 - Evento cujo `tpAmb` não corresponde ao ambiente escolhido é recusado.
 - Um evento já registrado (mesmo `id`) nunca é reenviado.
-- Envio por etapas (tabelas, eventos do período, fechamentos), para não fechar o período antes de os eventos serem aceitos.
-- Modo simulação: faixa e cabeçalho roxos com o aviso "nada é enviado à Receita Federal", recibos com prefixo `SIM-` e um registro separado (`reinf-simulacao.sqlite3`), para que um envio simulado nunca se misture aos recibos reais nem impeça o envio real do mesmo evento. A simulação só aceita eventos com `tpAmb=2`.
+- Envio por etapas (tabelas, eventos do período, fechamentos), para não fechar o período antes de os eventos serem aceitos. Os fechamentos são recusados se algum evento periódico do mesmo arquivo foi rejeitado, salvo confirmação explícita.
+- Evento que já tem recibo para o mesmo beneficiário e período só é reenviado como retificação, com escolha explícita do operador; R-1000 já aceito não é reenviado.
+- Modo simulação: faixa e cabeçalho roxos com o aviso "nada é enviado à Receita Federal", ocorrências com prefixo `SIM-`, recibos fictícios no formato `N-99-9999-AAMM-N` e um registro separado (`reinf-simulacao.sqlite3`), para que um envio simulado nunca se misture aos recibos reais nem impeça o envio real do mesmo evento. A simulação só aceita eventos com `tpAmb=2`.
 
 ## Cadeia de construção (supply chain)
 

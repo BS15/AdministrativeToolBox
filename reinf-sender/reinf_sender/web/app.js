@@ -117,7 +117,10 @@ async function testar() {
 async function dadosZip() {
   const arquivo = $("zip-arquivo").files[0];
   if (!arquivo) throw new Error("Escolha o ZIP gerado pelo efd-reinf.html.");
-  return { nome: arquivo.name, zip: await base64DeArquivo(arquivo), tudo: $("zip-tudo").checked, ambiente: ambiente() };
+  return {
+    nome: arquivo.name, zip: await base64DeArquivo(arquivo), tudo: $("zip-tudo").checked, ambiente: ambiente(),
+    retificar: $("zip-retificar").checked, fechar_com_rejeicoes: $("zip-fechar-rejeicoes").checked,
+  };
 }
 
 function tabelaValidacao(r) {

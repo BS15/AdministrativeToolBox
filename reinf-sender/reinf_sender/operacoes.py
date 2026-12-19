@@ -25,14 +25,67 @@ def nome_ambiente(cliente: ReinfCliente) -> str:
     return NOME_SIMULACAO if cliente.simulacao else NOMES_AMBIENTE[cliente.ambiente]
 
 
+def _aceitos_por_chave(reg: registro.Registro) -> dict[str, str]:
+    """``chave_negocio`` → recibo de cada evento já aceito pela Receita (o mais recente vale)."""
+    aceitos = {}
+    for linha in reg.eventos():
+        if linha["status"] == registro.ACEITO and linha["recibo"]:
+            chave = entrada.chave_negocio(linha["xml_assinado"].encode("utf-8"))
+            if chave:
+                aceitos[chave] = linha["recibo"]
+    return aceitos
+
+
+def _ja_aceitos(
+    eventos: list[EventoParaEnvio], reg: registro.Registro, retificar: bool
+) -> tuple[list[EventoParaEnvio], list[str]]:
+    """Tira R-1000 de inclusão já aceito; transforma em retificação (ou recusa) evento periódico que já tem recibo."""
+    aceitos = _aceitos_por_chave(reg)
+    if not aceitos:
+        return eventos, []
+    resultado, avisos, pendentes = [], [], []
+    for evento in eventos:
+        chave = entrada.chave_negocio(evento.xml)
+        recibo = aceitos.get(chave) if chave else None
+        if recibo is None:
+            resultado.append(evento)
+        elif chave.startswith("R-1000|"):
+            avisos.append(f"R-1000 do contribuinte já aceito antes (recibo {recibo}); não foi reenviado.")
+        elif entrada.indicativo_retificacao(evento.xml) == "2":
+            resultado.append(evento)
+        elif retificar:
+            xml = entrada.como_retificacao(evento.xml, recibo)
+            resultado.append(EventoParaEnvio(xml, f"{evento.referencia_origem} (retifica o recibo {recibo})"))
+        else:
+            pendentes.append(f"{evento.referencia_origem} (recibo {recibo})")
+    if pendentes:
+        raise TransmissaoError(
+            f"{len(pendentes)} evento(s) já foram aceitos antes para o mesmo beneficiário e período: "
+            f"{', '.join(pendentes[:5])}. Para corrigir, envie como retificação (opção Retificar: indRetif=2 "
+            "com o recibo original). Se o período já foi fechado, envie antes o ZIP de reabertura."
+        )
+    retificados = sum("(retifica o recibo" in e.referencia_origem for e in resultado)
+    if retificados:
+        avisos.append(f"{retificados} evento(s) vão como retificação do recibo aceito antes.")
+    return resultado, avisos
+
+
 def selecionar_por_etapa(
-    eventos: list[EventoParaEnvio], tudo: bool, reg: registro.Registro | None = None
+    eventos: list[EventoParaEnvio],
+    tudo: bool,
+    reg: registro.Registro | None = None,
+    *,
+    retificar: bool = False,
+    fechar_com_rejeicoes: bool = False,
 ) -> tuple[list[EventoParaEnvio], str]:
     """Ordena por etapa; sem ``tudo``, fica só com a primeira etapa presente. Devolve (eventos, aviso).
 
     Com ``reg``, ignora os eventos já registrados, para que o mesmo ZIP possa ser enviado de novo
-    na etapa seguinte. Sem ``tudo``, recusa avançar enquanto um evento de etapa anterior ainda
-    estiver aguardando o processamento da Receita.
+    na etapa seguinte; tira o R-1000 de inclusão se um já foi aceito; e trata evento periódico que já
+    tem recibo (mesmo beneficiário e período): com ``retificar`` vira retificação, senão é recusado.
+    Sem ``tudo``, recusa avançar enquanto um evento de etapa anterior ainda estiver aguardando o
+    processamento da Receita, e recusa os fechamentos se algum evento periódico deste arquivo foi
+    rejeitado (salvo ``fechar_com_rejeicoes``).
     """
     if not eventos:
         raise TransmissaoError("Nenhum .xml encontrado.")
@@ -54,7 +107,10 @@ def selecionar_por_etapa(
             )
         if ja_enviados:
             avisos.append(f"{len(ja_enviados)} evento(s) deste arquivo já foram enviados antes e foram ignorados.")
-        eventos = novos
+        eventos, avisos_aceitos = _ja_aceitos(novos, reg, retificar)
+        avisos.extend(avisos_aceitos)
+        if not eventos:
+            raise TransmissaoError(" ".join(avisos) + " Nada mais a enviar deste arquivo.")
     if tudo:
         return eventos, " ".join(avisos)
     primeira = entrada.etapa(eventos[0])
@@ -66,6 +122,15 @@ def selecionar_por_etapa(
             "Consulte os lotes em processamento e envie esta etapa depois que forem aceitos."
         )
     rejeitados = [e.referencia_origem for e, status in anteriores if status == registro.REJEITADO]
+    periodicos_rejeitados = [
+        e.referencia_origem for e, status in anteriores if status == registro.REJEITADO and entrada.etapa(e) == 1
+    ]
+    if primeira == 2 and periodicos_rejeitados and not fechar_com_rejeicoes:
+        raise TransmissaoError(
+            f"{len(periodicos_rejeitados)} evento(s) periódico(s) deste arquivo foram rejeitados "
+            f"({', '.join(periodicos_rejeitados[:5])}). Fechar agora deixaria o período incompleto: corrija, "
+            "gere um novo ZIP e envie, ou confirme o fechamento mesmo assim (opção Fechar mesmo com rejeições)."
+        )
     if rejeitados:
         avisos.append(
             f"Atenção: {len(rejeitados)} evento(s) de etapa anterior foram rejeitados ({', '.join(rejeitados[:5])})."

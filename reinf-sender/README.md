@@ -32,7 +32,7 @@ Para testar o fluxo inteiro ou demonstrá-lo antes de ter o certificado ICP-Bras
 
 1. Na interface, escolha **Simulação** no passo 2 (a tela fica roxa) e clique em **Usar certificado de teste**.
 2. Gere o ZIP no `efd-reinf.html` com uma das planilhas fictícias de [`simulacao/`](simulacao/) (produção restrita, `tpAmb=2`).
-3. Siga como no uso normal: Validar, Enviar, Consultar. Em alguns segundos aparecem recibos fictícios (`SIM-...`) ou ocorrências.
+3. Siga como no uso normal: Validar, Enviar, Consultar. Em alguns segundos aparecem recibos fictícios (`N-99-9999-AAMM-N`) ou ocorrências.
 
 A Receita simulada confere a assinatura de cada evento, os XSDs, `tpAmb`, o contribuinte, R-1000 vigente no período, evento repetido, período já fechado, `fechRet` do R-4099 e `dtFG` fora do período. Ocorrências dela começam com `SIM-`. As demais regras da Receita (centenas) e o aceite do certificado real só a produção restrita prova.
 
@@ -65,6 +65,8 @@ Sem o `.exe`, com Python 3.11+: `py -m pip install -r requirements.txt` e `py -m
 - `testar-conexao` faz só uma consulta de leitura (recibos do R-1000). Qualquer resposta HTTP prova que o certificado foi aceito. Com e-CPF, informe o CNPJ do órgão com `--nr-insc` (na interface, no campo acima de **Testar conexão**).
 - `validar` assina e confere cada evento no XSD oficial, sem enviar nada.
 - `enviar` manda uma etapa por vez: primeiro tabelas (R-1000), depois os eventos do período (R-4020, R-2010...), por fim os fechamentos (R-4099, R-2099). Depois que a etapa anterior for aceita, repita o comando com o mesmo ZIP: os eventos já registrados são ignorados e segue a próxima etapa. Enquanto um evento de etapa anterior estiver pendente (sem consulta), o envio da etapa seguinte é recusado. `--tudo` manda todas as etapas de uma vez.
+- Um R-1000 de inclusão já aceito antes não é reenviado. Um evento periódico que já tem recibo para o mesmo beneficiário e período é recusado; com `--retificar` ele vai como retificação (`indRetif=2` com o recibo original). Se o período já foi fechado, envie antes o ZIP de reabertura gerado no `efd-reinf.html`.
+- Os fechamentos (R-2099/R-4099) são recusados enquanto houver evento periódico rejeitado no mesmo arquivo, para não fechar um período incompleto. `--fechar-mesmo-com-rejeicoes` passa por cima.
 - O ambiente padrão é **2, produção restrita**. Para produção: `--ambiente 1 --confirmar-producao`, e os XMLs precisam ter sido gerados com `tpAmb=1`. Evento com `tpAmb` diferente do ambiente é recusado.
 - `consultar` busca o resultado dos lotes em processamento e mostra recibo ou ocorrências de cada evento, com o arquivo de origem.
 

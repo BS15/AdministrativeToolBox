@@ -112,7 +112,8 @@ def cmd_testar_conexao(args) -> None:
 def _eventos_selecionados(args):
     try:
         eventos, aviso = operacoes.selecionar_por_etapa(
-            entrada.ler_eventos(args.entradas), args.tudo, _registro(args)
+            entrada.ler_eventos(args.entradas), args.tudo, _registro(args),
+            retificar=args.retificar, fechar_com_rejeicoes=args.fechar_mesmo_com_rejeicoes,
         )
     except (TransmissaoError, ValueError) as exc:
         raise ErroUsuario(str(exc)) from exc
@@ -262,6 +263,14 @@ def criar_parser() -> argparse.ArgumentParser:
         p.add_argument(
             "--tudo", action="store_true",
             help="Envia tabelas, periódicos e fechamentos de uma vez (padrão: só a primeira etapa pendente).",
+        )
+        p.add_argument(
+            "--retificar", action="store_true",
+            help="Evento já aceito antes (mesmo beneficiário e período) vai como retificação, com o recibo original.",
+        )
+        p.add_argument(
+            "--fechar-mesmo-com-rejeicoes", action="store_true",
+            help="Envia os fechamentos mesmo com eventos periódicos deste arquivo rejeitados.",
         )
         p.add_argument("--tamanho-lote", type=int, default=MAX_EVENTOS_POR_LOTE)
         p.set_defaults(func=func)

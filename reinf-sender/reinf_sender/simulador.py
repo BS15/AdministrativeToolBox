@@ -16,7 +16,8 @@ do lote e dos eventos, ``tpAmb``, contribuinte do evento igual ao do lote, R-100
 vigente no período, evento repetido para o mesmo beneficiário/período, período já
 fechado, ``fechRet`` do R-4099 e ``dtFG`` dentro do período. As demais regras de
 negócio da Receita (centenas) não são reproduzidas: só a produção restrita as prova.
-Códigos de ocorrência começam com ``SIM-`` para não serem confundidos com os da Receita.
+Códigos de ocorrência começam com ``SIM-`` para não serem confundidos com os da Receita, e os
+recibos fictícios têm ``-99-9999-`` no meio (``N-99-9999-AAMM-N``), no formato que o XSD exige.
 """
 
 from __future__ import annotations
@@ -54,6 +55,7 @@ NS_TOTAL = {
     "2": "http://www.reinf.esocial.gov.br/schemas/evtTotal/v2_01_02",  # R-9001 (série 1000/2000)
     "4": "http://www.reinf.esocial.gov.br/schemas/evtRet/v2_01_02",  # R-9005 (série 4000)
 }
+MARCA_RECIBO = "-99-9999-"
 SEGUNDOS_PROCESSAMENTO = 3  # a Receita processa o lote de forma assíncrona; aqui, alguns segundos
 CHAVES_BENEFICIARIO = ("cnpjBenef", "cpfBenef", "cnpjPrestador", "cnpjTomador", "nrInscEstab")
 
@@ -393,7 +395,10 @@ class ReceitaSimulada:
         raiz_cnpj = nr_insc[:8] if tp_insc == "1" else nr_insc
         per_apur = _texto(elemento, "perApur")
         self.estado["seq_recibo"] += 1
-        recibo = f"SIM-{self._agora():%Y%m}-{self.estado['seq_recibo']:06d}"
+        # Mesmo formato do recibo real (o XSD de retificação confere em nrRecibo), com "99-9999" no meio
+        # para marcar que é fictício.
+        seq = self.estado["seq_recibo"]
+        recibo = f"{seq}{MARCA_RECIBO}{self._agora():%y%m}-{seq}"
         if nome == "evtInfoContri" and _achar(elemento, "inclusao") is not None:
             self.estado["contribuintes"][raiz_cnpj] = {"ini_valid": _texto(elemento, "iniValid"), "recibo": recibo}
         elif nome == "evtFech" and _texto(elemento, "fechRet") == "1":

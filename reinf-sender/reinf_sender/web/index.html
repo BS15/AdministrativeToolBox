@@ -48,6 +48,8 @@
       <h2>3. Eventos</h2>
       <label>ZIP gerado pelo EFD-Reinf (efd-reinf.html) <input type="file" id="zip-arquivo" accept=".zip"></label>
       <label class="radio"><input type="checkbox" id="zip-tudo"> Enviar todas as etapas de uma vez (tabelas, período e fechamentos)</label>
+      <label class="radio"><input type="checkbox" id="zip-retificar"> Retificar eventos já aceitos antes (mesmo beneficiário e período: vão com indRetif=2 e o recibo original)</label>
+      <label class="radio"><input type="checkbox" id="zip-fechar-rejeicoes"> Fechar o período mesmo com eventos rejeitados</label>
       <div id="confirmar-producao" hidden>
         <label>Para enviar à PRODUÇÃO, digite PRODUCAO <input type="text" id="confirmacao" autocomplete="off"></label>
       </div>
