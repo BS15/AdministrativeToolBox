@@ -26,6 +26,27 @@ O `.exe` é gerado pelo GitHub Actions (workflow `reinf-sender`) a cada alteraç
 5. Escolha o ZIP, clique em **Validar** e depois em **Enviar à Receita**.
 6. Alguns minutos depois, clique em **Consultar lotes em processamento** para ver recibos ou ocorrências de cada evento.
 
+## Modo simulação (sem certificado e sem internet)
+
+Para testar o fluxo inteiro ou demonstrá-lo antes de ter o certificado ICP-Brasil. **Nada é enviado à Receita**: os lotes vão para uma Receita simulada dentro do próprio programa, sem conexão de rede.
+
+1. Na interface, escolha **Simulação** no passo 2 (a tela fica roxa) e clique em **Usar certificado de teste**.
+2. Gere o ZIP no `efd-reinf.html` com uma das planilhas fictícias de [`simulacao/`](simulacao/) (produção restrita, `tpAmb=2`).
+3. Siga como no uso normal: Validar, Enviar, Consultar. Em alguns segundos aparecem recibos fictícios (`SIM-...`) ou ocorrências.
+
+A Receita simulada confere a assinatura de cada evento, os XSDs, `tpAmb`, o contribuinte, R-1000 vigente no período, evento repetido, período já fechado, `fechRet` do R-4099 e `dtFG` fora do período. Ocorrências dela começam com `SIM-`. As demais regras da Receita (centenas) e o aceite do certificado real só a produção restrita prova.
+
+Pela linha de comando, acrescente `--simulacao`:
+
+```
+reinf-sender gerar-certificado-teste --saida teste.pfx      (senha: simulacao)
+reinf-sender enviar    efd_reinf.zip --certificado teste.pfx --simulacao
+reinf-sender consultar               --certificado teste.pfx --simulacao
+reinf-sender listar --simulacao
+```
+
+Os lotes simulados ficam em `reinf-simulacao.sqlite3`, separados do registro real. Para recomeçar do zero, apague esse arquivo e `reinf-simulacao-receita.json` na mesma pasta. O teste de ponta a ponta (planilha → gerador → envio simulado) está em [`simulacao/teste_ponta_a_ponta.py`](simulacao/teste_ponta_a_ponta.py).
+
 ## Uso pela linha de comando
 
 ```

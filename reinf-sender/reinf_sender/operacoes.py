@@ -18,6 +18,11 @@ from .transmissao import EventoParaEnvio, TransmissaoError, consultar_lote, cons
 from .transmissao import transmitir_eventos as _transmitir
 
 NOMES_AMBIENTE = {1: "PRODUÇÃO", 2: "produção restrita (testes)"}
+NOME_SIMULACAO = "SIMULAÇÃO (Receita simulada neste computador; nada é enviado)"
+
+
+def nome_ambiente(cliente: ReinfCliente) -> str:
+    return NOME_SIMULACAO if cliente.simulacao else NOMES_AMBIENTE[cliente.ambiente]
 
 
 def selecionar_por_etapa(
@@ -133,6 +138,7 @@ def testar_conexao(cliente: ReinfCliente, cert: CertificadoA1, nr_insc: str | No
     return {
         "url": cliente.url_base,
         "ambiente": cliente.ambiente,
+        "simulacao": cliente.simulacao,
         "status_http": resposta.status_http,
         "corpo": resposta.corpo.decode("utf-8", errors="replace").strip()[:4000],
     }

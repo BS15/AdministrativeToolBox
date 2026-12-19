@@ -23,6 +23,9 @@ acessível pela rede. Proteções:
 - o certificado (.pfx) e a senha ficam só na memória deste processo e são
   esquecidos ao clicar em "Esquecer", após 30 minutos sem uso (verificado a
   cada 30 segundos por uma linha de execução própria), ou ao fechar.
+
+Modo simulação (``ambiente: "S"``): o cliente fala só com a ``ReceitaSimulada``
+dentro do processo (sem rede) e os lotes vão para um registro separado.
 """
 
 from __future__ import annotations
@@ -43,7 +46,7 @@ from importlib import resources
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import __version__, entrada, operacoes, registro
+from . import __version__, entrada, operacoes, registro, simulador
 from .certificado import CertificadoA1, CertificadoInvalidoError
 from .cliente import ReinfCliente, ReinfErroComunicacao
 from .transmissao import TransmissaoError
@@ -56,6 +59,7 @@ LIMITE_PFX = 64 * 1024
 INATIVIDADE_SEGUNDOS = 30 * 60
 INTERVALO_VIGIA_SEGUNDOS = 30
 CONFIRMACAO_PRODUCAO = "PRODUCAO"
+SIMULACAO = "S"
 ESTATICOS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
@@ -84,6 +88,9 @@ class Estado:
         self.encerrar = threading.Event()
         self.caminho_registro = registro.caminho_padrao(pasta_dados)
         self.registro = registro.Registro(self.caminho_registro)
+        self.caminho_registro_simulacao = registro.caminho_padrao(pasta_dados, simulacao=True)
+        self._registro_simulacao: registro.Registro | None = None
+        self._receita: simulador.ReceitaSimulada | None = None
         self.ca_bundle = ca_bundle
         self.certificado: CertificadoA1 | None = None
         self.ultimo_uso = time.monotonic()
@@ -105,14 +112,41 @@ class Estado:
             with self.trava:
                 self.esquecer_se_ocioso()
 
-    def cliente(self, ambiente: int) -> ReinfCliente:
+    @property
+    def registro_simulacao(self) -> registro.Registro:
+        if self._registro_simulacao is None:
+            self._registro_simulacao = registro.Registro(self.caminho_registro_simulacao)
+        return self._registro_simulacao
+
+    @property
+    def receita(self) -> simulador.ReceitaSimulada:
+        if self._receita is None:
+            self._receita = simulador.ReceitaSimulada(
+                simulador.caminho_estado_receita(self.caminho_registro_simulacao)
+            )
+        return self._receita
+
+    def registro_de(self, modo: int | str) -> registro.Registro:
+        return self.registro_simulacao if modo == SIMULACAO else self.registro
+
+    def cliente(self, modo: int | str) -> ReinfCliente:
         if self.certificado is None:
             raise ErroApi("Carregue o certificado primeiro.", HTTPStatus.CONFLICT)
-        return ReinfCliente(self.certificado, ambiente, ca_bundle=self.ca_bundle)
+        if modo == SIMULACAO:
+            return ReinfCliente(self.certificado, 2, receita_simulada=self.receita)
+        return ReinfCliente(self.certificado, modo, ca_bundle=self.ca_bundle)
+
+    def fechar(self) -> None:
+        self.registro.fechar()
+        if self._registro_simulacao is not None:
+            self._registro_simulacao.fechar()
 
 
 # ------------------------------------------------------------------ API
-def _ambiente(dados: dict) -> int:
+def _ambiente(dados: dict) -> int | str:
+    """1 (produção), 2 (produção restrita) ou ``"S"`` (simulação)."""
+    if str(dados.get("ambiente", "")).strip().upper() == SIMULACAO:
+        return SIMULACAO
     try:
         ambiente = int(dados.get("ambiente", 2))
     except (TypeError, ValueError) as exc:
@@ -137,9 +171,10 @@ def _b64(dados: dict, campo: str, limite: int) -> bytes:
 def _eventos(estado: Estado, dados: dict):
     nome = Path(str(dados.get("nome") or "eventos.zip")).name
     conteudo = _b64(dados, "zip", LIMITE_CORPO)
+    reg = estado.registro_de(_ambiente(dados))
     try:
         eventos = entrada.ler_zip(io.BytesIO(conteudo), nome)
-        return operacoes.selecionar_por_etapa(eventos, bool(dados.get("tudo")), estado.registro)
+        return operacoes.selecionar_por_etapa(eventos, bool(dados.get("tudo")), reg)
     except (ValueError, TransmissaoError) as exc:
         raise ErroApi(str(exc)) from exc
 
@@ -149,6 +184,7 @@ def api_estado(estado: Estado, _dados: dict) -> dict:
         "versao": __version__,
         "certificado": estado.certificado.resumo() if estado.certificado else None,
         "registro": str(estado.caminho_registro),
+        "registro_simulacao": str(estado.caminho_registro_simulacao),
     }
 
 
@@ -162,6 +198,13 @@ def api_certificado(estado: Estado, dados: dict) -> dict:
         raise ErroApi(f"Certificado fora da validade ({cert.valido_ate:%d/%m/%Y}).")
     estado.certificado = cert
     return {"certificado": cert.resumo()}
+
+
+def api_certificado_teste(estado: Estado, _dados: dict) -> dict:
+    """Gera e carrega na memória um certificado autoassinado de teste (só serve no modo simulação)."""
+    senha = secrets.token_urlsafe(16)
+    estado.certificado = CertificadoA1.de_bytes(simulador.gerar_certificado_teste(senha=senha), senha)
+    return {"certificado": estado.certificado.resumo()}
 
 
 def api_esquecer(estado: Estado, _dados: dict) -> dict:
@@ -186,18 +229,22 @@ def api_enviar(estado: Estado, dados: dict) -> dict:
     if ambiente == 1 and not confirmado:
         raise ErroApi(f"Para enviar à PRODUÇÃO digite {CONFIRMACAO_PRODUCAO} na confirmação.")
     eventos, aviso = _eventos(estado, dados)
-    ids = operacoes.enviar(eventos, estado.cliente(ambiente), estado.registro, confirmar_producao=confirmado)
-    return {"aviso": aviso, "lotes": [operacoes.lote_como_dict(estado.registro.lote(i)) for i in ids]}
+    reg = estado.registro_de(ambiente)
+    ids = operacoes.enviar(eventos, estado.cliente(ambiente), reg, confirmar_producao=confirmado)
+    return {"aviso": aviso, "simulacao": ambiente == SIMULACAO,
+            "lotes": [operacoes.lote_como_dict(reg.lote(i)) for i in ids]}
 
 
 def api_consultar(estado: Estado, dados: dict) -> dict:
+    ambiente = _ambiente(dados)
+    reg = estado.registro_de(ambiente)
     lote_id = dados.get("lote")
-    ids = operacoes.consultar(estado.cliente(_ambiente(dados)), estado.registro, int(lote_id) if lote_id else None)
-    return {"lotes": [operacoes.lote_como_dict(estado.registro.lote(i), estado.registro, True) for i in ids]}
+    ids = operacoes.consultar(estado.cliente(ambiente), reg, int(lote_id) if lote_id else None)
+    return {"lotes": [operacoes.lote_como_dict(reg.lote(i), reg, True) for i in ids]}
 
 
 def api_lotes(estado: Estado, dados: dict) -> dict:
-    reg = estado.registro
+    reg = estado.registro_de(_ambiente(dados))
     if dados.get("lote"):
         lote = reg.lote(int(dados["lote"]))
         if lote is None:
@@ -209,6 +256,7 @@ def api_lotes(estado: Estado, dados: dict) -> dict:
 ROTAS = {
     "/api/estado": api_estado,
     "/api/certificado": api_certificado,
+    "/api/certificado-teste": api_certificado_teste,
     "/api/esquecer": api_esquecer,
     "/api/testar": api_testar,
     "/api/validar": api_validar,
@@ -392,4 +440,4 @@ def iniciar(pasta_dados=None, abrir_navegador: bool = True) -> None:
         estado.encerrar.set()
         estado.certificado = None
         servidor.server_close()
-        estado.registro.fechar()
+        estado.fechar()

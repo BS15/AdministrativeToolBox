@@ -18,8 +18,11 @@ from __future__ import annotations
 import base64
 import hashlib
 
+from cryptography import x509
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding
+from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 from lxml import etree
 
 from .certificado import CertificadoA1
@@ -99,6 +102,42 @@ def assinar_evento(xml_evento: bytes | str, certificado: CertificadoA1) -> bytes
     _ds(x509_data, "X509Certificate").text = certificado.certificado_der_base64()
 
     return etree.tostring(raiz, encoding="utf-8", xml_declaration=False)
+
+
+def verificar_assinatura(raiz: etree._Element) -> x509.Certificate:
+    """Confere a assinatura de um evento ``<Reinf>`` assinado no perfil acima; devolve o certificado do signatário.
+
+    Recalcula o digest do elemento referenciado e verifica ``SignatureValue`` com a chave
+    pública do ``X509Certificate``. Não confere a cadeia ICP-Brasil (o modo simulação aceita
+    certificado autoassinado). Levanta ``AssinaturaError`` se algo não conferir.
+    """
+    assinatura = raiz.find(f"{{{DS_NS}}}Signature")
+    if assinatura is None:
+        raise AssinaturaError("Evento sem assinatura.")
+    signed_info = assinatura.find(f"{{{DS_NS}}}SignedInfo")
+    referencia = signed_info.find(f"{{{DS_NS}}}Reference") if signed_info is not None else None
+    valor = assinatura.findtext(f"{{{DS_NS}}}SignatureValue")
+    certificado_b64 = assinatura.findtext(f".//{{{DS_NS}}}X509Certificate")
+    if referencia is None or not valor or not certificado_b64:
+        raise AssinaturaError("Assinatura incompleta (SignedInfo, Reference, SignatureValue ou X509Certificate).")
+    id_evento = (referencia.get("URI") or "").lstrip("#")
+    alvos = [f for f in raiz if isinstance(f.tag, str) and f.get("id") and f is not assinatura]
+    if len(alvos) != 1 or alvos[0].get("id") != id_evento:
+        raise AssinaturaError("Reference URI não aponta para o elemento do evento.")
+    digest = base64.b64encode(hashlib.sha256(_c14n(alvos[0])).digest()).decode()
+    if digest != (referencia.findtext(f"{{{DS_NS}}}DigestValue") or "").strip():
+        raise AssinaturaError("DigestValue não confere: o evento foi alterado depois de assinado.")
+    try:
+        certificado = x509.load_der_x509_certificate(base64.b64decode("".join(certificado_b64.split())))
+        chave = certificado.public_key()
+        if not isinstance(chave, RSAPublicKey):
+            raise AssinaturaError("Certificado do signatário sem chave RSA.")
+        chave.verify(base64.b64decode("".join(valor.split())), _c14n(signed_info), padding.PKCS1v15(), hashes.SHA256())
+    except InvalidSignature as exc:
+        raise AssinaturaError("SignatureValue não confere com o certificado do signatário.") from exc
+    except ValueError as exc:
+        raise AssinaturaError(f"Assinatura ilegível: {exc}") from exc
+    return certificado
 
 
 def id_do_evento(xml_evento: bytes | str) -> str:

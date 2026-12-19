@@ -50,9 +50,13 @@ function base64DeArquivo(arquivo) {
   });
 }
 
+// "S" = simulação (Receita simulada dentro do programa); 1 = produção; 2 = produção restrita.
 function ambiente() {
-  return Number(document.querySelector("input[name=ambiente]:checked").value);
+  const valor = document.querySelector("input[name=ambiente]:checked").value;
+  return valor === "S" ? "S" : Number(valor);
 }
+
+function simulacao() { return ambiente() === "S"; }
 
 async function ocupado(botao, acao) {
   const botoes = document.querySelectorAll("button");
@@ -75,6 +79,11 @@ function mostrarCertificado(cert) {
   const dl = $("cert-dados");
   dl.replaceChildren();
   if (!cert) return;
+  if (cert.teste) {
+    const selo = el("span", "CERTIFICADO DE TESTE: só serve no modo simulação", "selo-teste");
+    dl.append(el("dt", ""), el("dd"));
+    dl.lastChild.append(selo);
+  }
   const linhas = [
     ["Titular", cert.titular], ["CNPJ", cert.cnpj || "-"], ["CPF", cert.cpf || "-"],
     ["Emissor", cert.emissor], ["Válido até", new Date(cert.valido_ate).toLocaleString("pt-BR")],
@@ -96,7 +105,8 @@ async function carregarCertificado() {
 async function testar() {
   try {
     const r = await api("/api/testar", { ambiente: ambiente(), nr_insc: $("nr-insc").value.trim() });
-    mostrar("res-testar", `Conexão OK com ${r.url}: a Receita respondeu HTTP ${r.status_http} (certificado aceito).\n\n${r.corpo || ""}`, "ok");
+    const quem = r.simulacao ? "a Receita SIMULADA (sem internet)" : "a Receita";
+    mostrar("res-testar", `Conexão OK com ${r.url}: ${quem} respondeu HTTP ${r.status_http} (certificado aceito).\n\n${r.corpo || ""}`, "ok");
   } catch (e) {
     mostrar("res-testar", e.message, "erro");
     throw e;
@@ -142,13 +152,15 @@ async function validar() {
 async function enviar() {
   const dados = await dadosZip();
   dados.confirmacao = $("confirmacao").value;
-  const destino = dados.ambiente === 1 ? "PRODUÇÃO (declaração real)" : "produção restrita (testes)";
+  const destino = dados.ambiente === "S" ? "a Receita SIMULADA (nada sai deste computador)"
+    : dados.ambiente === 1 ? "PRODUÇÃO (declaração real)" : "produção restrita (testes)";
   if (!window.confirm(`Enviar os eventos para ${destino}?`)) return;
   try {
     const r = await api("/api/enviar", dados);
     const texto = (r.aviso ? r.aviso + "\n\n" : "") + r.lotes.map((l) =>
       `Lote ${l.id}: ${l.status}  protocolo ${l.protocolo || "-"}  ${l.descricao || ""}`).join("\n") +
-      "\n\nConsulte em alguns minutos para obter os recibos.";
+      (r.simulacao ? "\n\nSimulação: consulte em alguns segundos para ver os recibos fictícios."
+        : "\n\nConsulte em alguns minutos para obter os recibos.");
     mostrar("res-eventos", texto, r.lotes.every((l) => l.status === "EM_PROCESSAMENTO") ? "ok" : "erro");
     $("confirmacao").value = "";
     await listarLotes();
@@ -157,7 +169,7 @@ async function enviar() {
 
 // ------------------------------------------------------------------ lotes
 async function listarLotes() {
-  const r = await api("/api/lotes", null, "GET");
+  const r = await api(`/api/lotes?ambiente=${encodeURIComponent(ambiente())}`, null, "GET");
   const corpo = $("tabela-lotes").tBodies[0];
   corpo.replaceChildren();
   for (const l of r.lotes) {
@@ -166,7 +178,8 @@ async function listarLotes() {
     ver.addEventListener("click", () => ocupado(ver, () => detalharLote(l.id)));
     const acao = el("td");
     acao.append(ver);
-    linha.append(el("td", l.id), el("td", l.ambiente === 1 ? "Produção" : "Restrita"), el("td", l.status, "st-" + l.status),
+    const nomeAmbiente = simulacao() ? "Simulação" : l.ambiente === 1 ? "Produção" : "Restrita";
+    linha.append(el("td", l.id), el("td", nomeAmbiente), el("td", l.status, "st-" + l.status),
       el("td", l.protocolo || "-"), el("td", l.enviado_em ? new Date(l.enviado_em).toLocaleString("pt-BR") : "-"), acao);
     corpo.append(linha);
   }
@@ -196,7 +209,7 @@ function blocoLote(l) {
 }
 
 async function detalharLote(id) {
-  const r = await api(`/api/lotes?lote=${encodeURIComponent(id)}`, null, "GET");
+  const r = await api(`/api/lotes?lote=${encodeURIComponent(id)}&ambiente=${encodeURIComponent(ambiente())}`, null, "GET");
   mostrar("detalhe-lote", blocoLote(r.lotes[0]));
 }
 
@@ -210,14 +223,32 @@ async function consultar() {
 }
 
 // ------------------------------------------------------------------ início
+const TEXTO_SUB_REAL = "Roda só neste computador. Conecta apenas aos servidores da Receita Federal.";
+const TEXTO_SUB_SIMULACAO = "MODO SIMULAÇÃO: roda só neste computador e não conecta a lugar nenhum.";
+let caminhos = { registro: "", registro_simulacao: "" };
+
 function aoMudarAmbiente() {
   const producao = ambiente() === 1;
+  const sim = simulacao();
   $("confirmar-producao").hidden = !producao;
   document.body.classList.toggle("producao", producao);
+  document.body.classList.toggle("simulacao", sim);
+  $("faixa-simulacao").hidden = !sim;
+  $("btn-cert-teste").hidden = !sim;
+  $("sub-texto").textContent = sim ? TEXTO_SUB_SIMULACAO : TEXTO_SUB_REAL;
+  $("btn-enviar").textContent = sim ? "Enviar à Receita SIMULADA" : "Enviar à Receita";
+  $("caminho-registro").textContent = sim ? caminhos.registro_simulacao + " (só simulação)" : caminhos.registro;
+  $("detalhe-lote").hidden = true;
+  $("res-testar").hidden = true;
+  $("res-eventos").hidden = true;
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
   $("btn-cert").addEventListener("click", (ev) => ocupado(ev.target, carregarCertificado));
+  $("btn-cert-teste").addEventListener("click", (ev) => ocupado(ev.target, async () => {
+    const r = await api("/api/certificado-teste", {});
+    mostrarCertificado(r.certificado);
+  }));
   $("btn-esquecer").addEventListener("click", (ev) => ocupado(ev.target, async () => {
     await api("/api/esquecer", {}); mostrarCertificado(null);
   }));
@@ -226,11 +257,15 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("btn-enviar").addEventListener("click", (ev) => ocupado(ev.target, enviar));
   $("btn-consultar").addEventListener("click", (ev) => ocupado(ev.target, consultar));
   $("btn-atualizar").addEventListener("click", (ev) => ocupado(ev.target, listarLotes));
-  document.querySelectorAll("input[name=ambiente]").forEach((r) => r.addEventListener("change", aoMudarAmbiente));
+  document.querySelectorAll("input[name=ambiente]").forEach((r) => r.addEventListener("change", () => {
+    aoMudarAmbiente();
+    ocupado(null, listarLotes);
+  }));
   try {
     const estado = await api("/api/estado", null, "GET");
     $("versao").textContent = "Versão " + estado.versao;
-    $("caminho-registro").textContent = estado.registro;
+    caminhos = { registro: estado.registro, registro_simulacao: estado.registro_simulacao };
+    aoMudarAmbiente();
     mostrarCertificado(estado.certificado);
     await listarLotes();
   } catch (e) { aviso(e.message); }
