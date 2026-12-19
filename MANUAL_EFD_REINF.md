@@ -29,8 +29,33 @@ A aba EFD-Reinf:
 4. Preencha a planilha (ver glossario na secao 8).
 5. Selecione o arquivo no campo de upload.
 6. Informe CNPJ, razao social, mes e ano.
-7. Clique em **Gerar ZIP de XMLs**.
-8. Baixe o arquivo `EFD_Reinf_AAAAMM.zip`.
+7. Confira as opcoes (secao 3.1).
+8. Clique em **Gerar ZIP de XMLs**.
+9. Baixe o arquivo `EFD_Reinf_AAAAMM.zip`.
+
+### 3.1 Opcoes da tela
+
+| Opcao | Para que serve |
+|---|---|
+| Inscricao do contribuinte | Raiz do CNPJ (8 digitos) e a regra geral para `ideContri/nrInsc`. CNPJ completo (14) so para Administracao Publica Direta Federal (naturezas 101-5, 104-0, 107-4, 116-3, 134-1). |
+| Fechamento do periodo | Gerar R-2099/R-4099 (padrao); nao gerar (quando outra planilha do mesmo mes ainda vai ser enviada: feche so na ultima); ou so reabrir o periodo (gera apenas o R-4099 com `fechRet=1`, sem planilha). |
+| Tipo de servico padrao | Codigo da Tabela 06 (9 digitos) usado no R-2010 quando a planilha nao tem a coluna do tipo de servico (ex.: leiaute INSS). |
+| Natureza do rendimento (pessoas fisicas) | `natRend` do R-4010 para planilhas com CPF: 10001 (com vinculo) ou 10002 (sem vinculo). |
+| Incluir R-1000 | Desmarque depois que o R-1000 do contribuinte ja tiver sido aceito. O reinf-sender tambem pula um R-1000 ja aceito. |
+
+### 3.2 Leiautes de planilha reconhecidos
+
+Alem do template, a ferramenta le:
+
+1. **Federais PJ (R-4020)**: CNPJ, Abreviatura, Data pagto, Natureza rendimento, Cod. Receita, Valor tributavel, Retencao agregada, Retencao individual. "Retencao agregada" vai para `vlrAgreg` (base `vlrBaseAgreg` = valor tributavel) e "Retencao individual" para `vlrIR` (base `vlrBaseIR`).
+2. **INSS (R-2010)**: CNPJ, Abreviatura, Serie NF, Numero NF, Data NF, Valor bruto NF, Valor retencao NF. O tipo de servico vem do campo "Tipo de servico padrao".
+3. **Retencoes PF (R-4010)**: CPF, Abreviatura, Data pagto, Tipo de reembolso, Valor isento. "Diaria" vira `tpIsencao` 2, "Ajuda de custo" vira 8 e os demais 99 (Outros), com o texto do tipo como descricao.
+
+### 3.3 Corrigir um periodo ja fechado
+
+1. Gere o ZIP com **Fechamento do periodo = So reabrir** e envie no reinf-sender.
+2. Gere a planilha corrigida com **Incluir R-1000** desmarcado e envie no reinf-sender com **Retificar** marcado: os eventos que ja tinham recibo vao com `indRetif=2` e o recibo original.
+3. O fechamento do mesmo ZIP fecha o periodo de novo.
 
 ## 4. Como informar INSS (S2000)
 
@@ -90,11 +115,12 @@ Use serie `S4000` para registros de impostos federais no fluxo do evento R-4020.
 
 Exemplo de saida:
 
-1. `R-1000_Cadastro_Empresa.xml`
+1. `R-1000_Cadastro_Empresa.xml` (se "Incluir R-1000" estiver marcado)
 2. `INSS_R2010/R2010_CNPJ_XXXXXXXXXXXXXX_AAAAMM.xml` (1..N)
 3. `INSS_R2010/R2099_Fechamento.xml` (quando houver S2000)
 4. `Federais_R4020/R4020_CNPJ_XXXXXXXXXXXXXX_AAAAMM.xml` (1..N)
 5. `Federais_R4020/R4099_Fechamento.xml` (quando houver S4000)
+6. `Retencoes_PF_R4010/R4010_CPF_XXXXXXXXXXX_AAAAMM.xml` (1..N, planilhas com CPF; o R-4099 vai nesta pasta se nao houver R-4020)
 
 ## 8. Glossario das colunas do template EFD-Reinf
 

@@ -188,6 +188,42 @@
 
     <div class="row2">
       <div>
+        <label>Inscrição do contribuinte nos eventos (ideContri)</label>
+        <select id="reinf-nrinsc-modo">
+          <option value="8" selected>Raiz do CNPJ, 8 dígitos (regra geral)</option>
+          <option value="14">CNPJ completo, 14 dígitos (só Administração Pública Direta Federal)</option>
+        </select>
+      </div>
+      <div>
+        <label>Fechamento do período</label>
+        <select id="reinf-fechamento">
+          <option value="0" selected>Gerar fechamento (R-2099/R-4099)</option>
+          <option value="nenhum">Não gerar fechamento</option>
+          <option value="reabrir">Só reabrir o período (R-4099 de reabertura, sem planilha)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="row2">
+      <div>
+        <label>Tipo de serviço padrão (R-2010, Tabela 06, 9 dígitos)</label>
+        <input type="text" id="reinf-tp-servico" maxlength="9" placeholder="ex.: 100000001 (limpeza)" />
+      </div>
+      <div>
+        <label>Natureza do rendimento (pessoas físicas, R-4010)</label>
+        <select id="reinf-natrend-pf">
+          <option value="" selected>Escolha, se a planilha tiver CPF</option>
+          <option value="10001">10001 - Trabalho com vínculo empregatício</option>
+          <option value="10002">10002 - Trabalho sem vínculo empregatício</option>
+        </select>
+      </div>
+    </div>
+
+    <label class="reinf-check"><input type="checkbox" id="reinf-incluir-r1000" checked />
+      Incluir R-1000 (cadastro do contribuinte). Desmarque se o R-1000 já foi aceito pela Receita.</label>
+
+    <div class="row2">
+      <div>
         <label>Mês de Apuração</label>
         <input type="number" id="reinf-mes" min="1" max="12" placeholder="1–12" />
       </div>
@@ -664,9 +700,11 @@ const COL_ALIASES = {
   numero_nf:           ['numero nf','número nf','numero_nf','nf','número da nf','nota fiscal'],
   serie_nf:            ['série nf','serie nf','serie_nf','série da nf'],
   tp_servico:          ['tp servico','tp_servico','tipo servico','tipo de servico','tpservico'],
-  data_emissao:        ['data emissão','data emissao','data_emissao','emissão','emissao','data pagto'],
+  data_emissao:        ['data emissão','data emissao','data_emissao','emissão','emissao','data pagto',
+                        'data nf','data da nf'],
   data_pagamento:      ['data pagamento','data_pagamento','data pgto','dt pagamento','dt pgto'],
-  valor_bruto:         ['valor bruto','valor_bruto','vr bruto','bruto','valor tributável','valor tributavel'],
+  valor_bruto:         ['valor bruto','valor_bruto','vr bruto','bruto','valor tributável','valor tributavel',
+                        'valor bruto nf'],
   codigo_imposto:      ['código imposto','codigo imposto','codigo_imposto','código de receita','código',
                         'cod. receita (siscac)','cod receita (siscac)','cod receita','cód. receita (siscac)'],
   serie_reinf:         ['série reinf','serie reinf','serie_reinf'],
@@ -682,7 +720,7 @@ const COL_ALIASES = {
   base_pis:            ['base pis','base_pis','base pp','vlrbasepp','vlr base pp','base pis/pasep'],
   valor_retido:        ['valor retido','valor_retido','vr retido','imposto retido',
                         'retencao individual','retenção individual','valor ret ir','valor_ret_ir',
-                        'ir individual','valor irrf','vlrir'],
+                        'ir individual','valor irrf','vlrir','valor retenção nf','valor retencao nf'],
   valor_ret_agreg:     ['valor ret agreg','valor_ret_agreg','vlragreg','retencao agregada valor','valor csrf agregado'],
   valor_ret_csll:      ['valor ret csll','valor_ret_csll','vlrcsll','retencao csll'],
   valor_ret_cofins:    ['valor ret cofins','valor_ret_cofins','vlrcofins','retencao cofins'],
@@ -694,6 +732,10 @@ const COL_ALIASES = {
   is_rendimento_isento:['is_rendimento_isento','is rendimento isento','rendimento isento','isento','imune'],
   tp_isencao:          ['tpisencao','tpisencao','tp_isencao','tp isencao','tipo isencao','tipo de isencao'],
   desc_isencao:        ['descisencao','desc_isencao','desc isencao','fundamentacao legal','fundamentação legal'],
+  // Leiaute "Retenções PF" (R-4010): CPF, Abreviatura, Data pagto, Tipo de reembolso, Valor isento.
+  cpf_beneficiario:    ['cpf','cpf beneficiário','cpf beneficiario','cpf_beneficiario','cpf do beneficiário'],
+  tipo_reembolso:      ['tipo de reembolso','tipo reembolso','tipo_reembolso'],
+  valor_isento:        ['valor isento','valor_isento','vlr isento','vlrisento'],
 };
 
 const REINF_TEMPLATE_HEADER = [
@@ -766,6 +808,8 @@ const REINF_DATE_KEYS = [
 ];
 
 const REINF_VALUE_KEYS = [
+  'valor_isento',
+  'valor_ret_agreg',
   'valor_retido',
   'retencao_agregada',
   'base_calculo',
@@ -773,7 +817,8 @@ const REINF_VALUE_KEYS = [
 ];
 
 function validateReinfColumnMapping(colMap) {
-  const missing = REINF_MIN_REQUIRED_KEYS.filter(k => !(k in colMap));
+  // Planilha de pessoas físicas (R-4010) identifica o beneficiário pelo CPF, sem CNPJ.
+  const missing = REINF_MIN_REQUIRED_KEYS.filter(k => !(k in colMap) && !('cpf_beneficiario' in colMap));
   if (!REINF_DATE_KEYS.some(k => k in colMap)) {
     missing.push('data_emissao/data_pagamento');
   }
@@ -826,8 +871,9 @@ function findHeaderRowIndex(rows) {
       bestIdx = i;
     }
 
-    const hasCnpj = 'cnpj_emitente' in colMap;
+    const hasCnpj = ('cnpj_emitente' in colMap) || ('cpf_beneficiario' in colMap);
     const hasValue =
+      ('valor_isento' in colMap) ||
       ('valor_retido' in colMap) ||
       ('retencao_agregada' in colMap) ||
       ('valor_bruto' in colMap) ||
@@ -882,33 +928,44 @@ function rowToRecord(row, rowNum, colMap, hasSerieColumn) {
 
   let valorBruto = parseDecimal(get('valor_bruto') ?? get('base_calculo'));
   let baseCalculo = parseDecimal(get('base_calculo') ?? get('valor_bruto'));
-  let valorRetido = parseDecimal(get('valor_retido'));
-  if (valorRetido <= 0) {
-    valorRetido = parseDecimal(get('retencao_agregada') || get('valor_retido'));
-  }
-  const baseAgreg = parseDecimal(get('base_agreg'));
+  // "Retenção individual" vai para vlrIR; "Retenção agregada" (IN RFB 1234, códigos 6147, 6190...)
+  // vai para vlrAgreg, com a base no valor tributável quando a planilha não traz base própria.
+  const valorRetido = parseDecimal(get('valor_retido'));
+  const valorRetAgreg = parseDecimal(get('valor_ret_agreg')) || parseDecimal(get('retencao_agregada'));
+  const baseAgreg = parseDecimal(get('base_agreg')) || (valorRetAgreg > 0 ? baseCalculo : 0);
   const baseCsll = parseDecimal(get('base_csll'));
   const baseCofins = parseDecimal(get('base_cofins'));
   const basePis = parseDecimal(get('base_pis'));
-  const valorRetAgreg = parseDecimal(get('valor_ret_agreg'));
   const valorRetCsll = parseDecimal(get('valor_ret_csll'));
   const valorRetCofins = parseDecimal(get('valor_ret_cofins'));
   const valorRetPis = parseDecimal(get('valor_ret_pis'));
 
   const cnpjEmitente = digitsOnly(get('cnpj_emitente'));
   const nomeEmitente = cleanText(get('nome_emitente'));
+  const cpfBeneficiario = cnpjEmitente ? '' : digitsOnly(get('cpf_beneficiario'));
+  const valorIsento = parseDecimal(get('valor_isento'));
+  const tipoReembolso = cleanText(get('tipo_reembolso'));
 
   // Ignora linhas de rodape/ruido sem dados essenciais.
-  if (!cnpjEmitente && !nomeEmitente && !natureza && valorBruto <= 0 && baseCalculo <= 0 && valorRetido <= 0) {
+  if (!cnpjEmitente && !cpfBeneficiario && !nomeEmitente && !natureza && valorBruto <= 0 && baseCalculo <= 0 &&
+      valorRetido <= 0 && valorRetAgreg <= 0 && valorIsento <= 0) {
     return null;
+  }
+
+  // Pessoa física (R-4010): reembolsos isentos (diárias, ajuda de custo...).
+  if (cpfBeneficiario) {
+    isRendimentoIsento = isRendimentoIsento || valorIsento > 0;
+    serieReinf = 'S4000';
+    if (valorBruto <= 0) valorBruto = valorIsento;
   }
 
   // Linhas com codigo '-' representam itens sem retencao (somente controle interno).
-  if (valorRetido <= 0 && codigoImposto === '-' && !isRendimentoIsento) {
+  if (valorRetido <= 0 && valorRetAgreg <= 0 && codigoImposto === '-' && !isRendimentoIsento) {
     return null;
   }
 
-  const tpIsencao = tpIsencaoRaw ? tpIsencaoRaw.toUpperCase() : null;
+  const tpIsencao = tpIsencaoRaw ? tpIsencaoRaw.toUpperCase()
+    : (cpfBeneficiario ? tpIsencaoDoReembolso(tipoReembolso) : null);
 
   return {
     _source_row:         rowNum,
@@ -938,8 +995,34 @@ function rowToRecord(row, rowNum, colMap, hasSerieColumn) {
     desc_isencao:        descIsencao,
     cnpj_beneficiario:   digitsOnly(get('cnpj_beneficiario')),
     nome_beneficiario:   cleanText(get('nome_beneficiario')),
-    tipo_beneficiario:   cleanText(get('tipo_beneficiario') || 'PJ').toUpperCase(),
+    tipo_beneficiario:   cpfBeneficiario ? 'PF' : cleanText(get('tipo_beneficiario') || 'PJ').toUpperCase(),
+    cpf_beneficiario:    cpfBeneficiario,
+    tipo_reembolso:      tipoReembolso,
+    valor_isento:        valorIsento,
   };
+}
+
+// Tipo de isenção do R-4010 (Tabela do leiaute, campo tpIsencao) a partir do texto "Tipo de reembolso".
+function tpIsencaoDoReembolso(texto) {
+  const t = normalizeHeader(texto);
+  if (/diaria/.test(t)) return '2';         // Diária de viagem
+  if (/ajuda de custo/.test(t)) return '8'; // Ajuda de custo
+  return '99';                              // Outros: exige descRendimento
+}
+
+// Natureza do rendimento (Tabela 01) x tipos de isenção permitidos para rendimentos isentos.
+const TP_ISENCAO_POR_NATREND = {
+  '10001': ['2', '3', '4', '5', '8', '99'],
+  '10002': ['2', '3', '4', '8', '99'],
+};
+
+// Preenche o que a planilha não traz com os campos da tela (tpServico do R-2010, natRend do R-4010).
+function aplicarPadroesReinf(records, opts) {
+  for (const rec of records) {
+    if (rec.serie_reinf === 'S2000' && !rec.tp_servico && opts.tpServico) rec.tp_servico = opts.tpServico;
+    if (rec.cpf_beneficiario && !rec.natureza_rendimento && opts.natRendPF) rec.natureza_rendimento = opts.natRendPF;
+  }
+  return records;
 }
 
 // Lê XLSX usando SheetJS; retorna array de records
@@ -1044,7 +1127,20 @@ function validateRecords(records) {
   const issues = [];
   records.forEach((rec, i) => {
     const row = rec._source_row || (i + 2);
-    if (!rec.cnpj_emitente) issues.push(`Linha ${row}: CNPJ Emitente ausente.`);
+    if (!rec.cnpj_emitente && !rec.cpf_beneficiario) issues.push(`Linha ${row}: CNPJ Emitente ausente.`);
+    if (rec.cpf_beneficiario) {
+      if (!isValidCpf(rec.cpf_beneficiario)) issues.push(`Linha ${row}: CPF do beneficiário inválido.`);
+      if (!naturezaValida(rec.natureza_rendimento)) {
+        issues.push(`Linha ${row}: escolha a "Natureza do rendimento (pessoas físicas)" na tela.`);
+      } else if (rec.tp_isencao && TP_ISENCAO_POR_NATREND[rec.natureza_rendimento] &&
+                 !TP_ISENCAO_POR_NATREND[rec.natureza_rendimento].includes(rec.tp_isencao)) {
+        issues.push(`Linha ${row}: tpIsencao ${rec.tp_isencao} não é permitido para natRend ${rec.natureza_rendimento}.`);
+      }
+      if (rec.tp_isencao === '99' && (rec.tipo_reembolso || rec.desc_isencao || '').replace(/[^A-Za-zÀ-ÿ]/g, '').length < 5) {
+        issues.push(`Linha ${row}: isenção "Outros" exige descrição com ao menos 5 letras (Tipo de reembolso).`);
+      }
+      return;
+    }
     if (rec.serie_reinf === 'S4000' && !naturezaValida(rec.natureza_rendimento)) {
       if (rec.is_rendimento_isento) {
         issues.push(`Linha ${row}: natRend obrigatoria e invalida (${rec.natureza_rendimento}) para rendimento isento em S4000.`);
@@ -1054,7 +1150,7 @@ function validateRecords(records) {
     }
 
     if (rec.serie_reinf === 'S2000' && !tpServicoValido(rec.tp_servico)) {
-      issues.push(`Linha ${row}: tp_servico inválido para S2000 (use 9 dígitos).`);
+      issues.push(`Linha ${row}: tp_servico inválido para S2000 (use 9 dígitos: coluna "Tipo de serviço" ou campo "Tipo de serviço padrão (R-2010)").`);
     }
 
     if (rec.serie_reinf === 'S2000' && !rec.data_emissao) {
@@ -1163,7 +1259,8 @@ function addEl(doc, parent, tag, text) {
 
 function makeReinfEventId(tpInsc, nrInsc, seq) {
   // XSD exige formato: ID + 34 digitos numericos.
-  // Composicao adotada: tpInsc(1) + nrInsc(14) + AAAAMMDDHHMMSS(14) + seq(5).
+  // Composicao: tpInsc(1) + nrInsc(14, a inscricao de ideContri completada com zeros a DIREITA,
+  // Manual do Desenvolvedor 7.2) + AAAAMMDDHHMMSS(14) + seq(5).
   const now = new Date();
   const ts = [
     now.getFullYear(),
@@ -1175,7 +1272,7 @@ function makeReinfEventId(tpInsc, nrInsc, seq) {
   ].join('');
 
   const tp = String(parseInt(tpInsc, 10) || 1).slice(0, 1);
-  const insc = digitsOnly(nrInsc).padStart(14, '0').slice(-14);
+  const insc = digitsOnly(nrInsc).padEnd(14, '0').slice(0, 14);
   const seqNum = Math.max(1, parseInt(seq, 10) || 1);
   const seqPart = String(seqNum % 100000).padStart(5, '0');
 
@@ -1188,7 +1285,7 @@ function inferIsenImun(records) {
   return hasImune ? '3' : '2';
 }
 
-function buildR1000(cnpj, razaoSocial, cpfContato, classTrib, tpAmb, eventId, iniValid) {
+function buildR1000(nrInsc, razaoSocial, cpfContato, classTrib, tpAmb, eventId, iniValid) {
   return buildXml('Reinf', 'http://www.reinf.esocial.gov.br/schemas/evtInfoContribuinte/v2_01_02', (doc, root) => {
     const evt = addEl(doc, root, 'evtInfoContri');
     evt.setAttribute('id', eventId);
@@ -1199,7 +1296,7 @@ function buildR1000(cnpj, razaoSocial, cpfContato, classTrib, tpAmb, eventId, in
 
     const ide = addEl(doc, evt, 'ideContri');
     addEl(doc, ide, 'tpInsc', '1');
-    addEl(doc, ide, 'nrInsc', cnpj);
+    addEl(doc, ide, 'nrInsc', nrInsc);
 
     const infoContri = addEl(doc, evt, 'infoContri');
     const inclusao = addEl(doc, infoContri, 'inclusao');
@@ -1220,7 +1317,7 @@ function buildR1000(cnpj, razaoSocial, cpfContato, classTrib, tpAmb, eventId, in
   });
 }
 
-function buildR2010(cnpjContrib, cnpjPrestador, records, month, year, tpAmb, eventId) {
+function buildR2010(cnpjContrib, cnpjPrestador, records, month, year, tpAmb, eventId, nrInsc = cnpjContrib) {
   return buildXml('Reinf', 'http://www.reinf.esocial.gov.br/schemas/evtTomadorServicos/v2_01_02', (doc, root) => {
     const evt = addEl(doc, root, 'evtServTom');
     evt.setAttribute('id', eventId);
@@ -1233,7 +1330,7 @@ function buildR2010(cnpjContrib, cnpjPrestador, records, month, year, tpAmb, eve
 
     const ideContri = addEl(doc, evt, 'ideContri');
     addEl(doc, ideContri, 'tpInsc', '1');
-    addEl(doc, ideContri, 'nrInsc', cnpjContrib);
+    addEl(doc, ideContri, 'nrInsc', nrInsc);
 
     const infoServTom = addEl(doc, evt, 'infoServTom');
     const ideEstabObra = addEl(doc, infoServTom, 'ideEstabObra');
@@ -1289,7 +1386,7 @@ function buildR2010(cnpjContrib, cnpjPrestador, records, month, year, tpAmb, eve
   });
 }
 
-function buildR4020(cnpjContrib, cnpjPrestador, records, month, year, tpAmb, eventId) {
+function buildR4020(cnpjContrib, cnpjPrestador, records, month, year, tpAmb, eventId, nrInsc = cnpjContrib) {
   return buildXml('Reinf', 'http://www.reinf.esocial.gov.br/schemas/evt4020PagtoBeneficiarioPJ/v2_01_02', (doc, root) => {
     const evt = addEl(doc, root, 'evtRetPJ');
     evt.setAttribute('id', eventId);
@@ -1302,7 +1399,7 @@ function buildR4020(cnpjContrib, cnpjPrestador, records, month, year, tpAmb, eve
 
     const ideContri = addEl(doc, evt, 'ideContri');
     addEl(doc, ideContri, 'tpInsc', '1');
-    addEl(doc, ideContri, 'nrInsc', cnpjContrib);
+    addEl(doc, ideContri, 'nrInsc', nrInsc);
 
     const ideEstab = addEl(doc, evt, 'ideEstab');
     addEl(doc, ideEstab, 'tpInscEstab', '1');
@@ -1342,7 +1439,6 @@ function buildR4020(cnpjContrib, cnpjPrestador, records, month, year, tpAmb, eve
 
         // Em pagamento tributado, escreve bloco de retencoes no formato oficial.
         const hasRetencoes = !rec.is_rendimento_isento && (
-          rec.base_calculo > 0 ||
           rec.valor_retido > 0 ||
           rec.base_agreg > 0 ||
           rec.valor_ret_agreg > 0 ||
@@ -1356,7 +1452,7 @@ function buildR4020(cnpjContrib, cnpjPrestador, records, month, year, tpAmb, eve
 
         if (hasRetencoes) {
           const retencoes = addEl(doc, infoPgto, 'retencoes');
-          if (rec.base_calculo > 0) addEl(doc, retencoes, 'vlrBaseIR', fmtDec(rec.base_calculo));
+          if (rec.base_calculo > 0 && rec.valor_retido > 0) addEl(doc, retencoes, 'vlrBaseIR', fmtDec(rec.base_calculo));
           if (rec.valor_retido > 0) addEl(doc, retencoes, 'vlrIR', fmtDec(rec.valor_retido));
           if (rec.base_agreg > 0) addEl(doc, retencoes, 'vlrBaseAgreg', fmtDec(rec.base_agreg));
           if (rec.valor_ret_agreg > 0) addEl(doc, retencoes, 'vlrAgreg', fmtDec(rec.valor_ret_agreg));
@@ -1372,6 +1468,61 @@ function buildR4020(cnpjContrib, cnpjPrestador, records, month, year, tpAmb, eve
   });
 }
 
+function buildR4010(cnpjContrib, cpfBenef, records, month, year, tpAmb, eventId, nrInsc = cnpjContrib) {
+  return buildXml('Reinf', 'http://www.reinf.esocial.gov.br/schemas/evt4010PagtoBeneficiarioPF/v2_01_02', (doc, root) => {
+    const evt = addEl(doc, root, 'evtRetPF');
+    evt.setAttribute('id', eventId);
+    const ideEvt = addEl(doc, evt, 'ideEvento');
+    addEl(doc, ideEvt, 'indRetif', '1');
+    addEl(doc, ideEvt, 'perApur', `${year}-${String(month).padStart(2,'0')}`);
+    addEl(doc, ideEvt, 'tpAmb', tpAmb);
+    addEl(doc, ideEvt, 'procEmi', '1');
+    addEl(doc, ideEvt, 'verProc', '1.0');
+
+    const ideContri = addEl(doc, evt, 'ideContri');
+    addEl(doc, ideContri, 'tpInsc', '1');
+    addEl(doc, ideContri, 'nrInsc', nrInsc);
+
+    const ideEstab = addEl(doc, evt, 'ideEstab');
+    addEl(doc, ideEstab, 'tpInscEstab', '1');
+    addEl(doc, ideEstab, 'nrInscEstab', cnpjContrib);
+
+    const ideBenef = addEl(doc, ideEstab, 'ideBenef');
+    addEl(doc, ideBenef, 'cpfBenef', cpfBenef);
+    const nmBenef = (records[0] && (records[0].nome_beneficiario || records[0].nome_emitente)) || '';
+    if (nmBenef) addEl(doc, ideBenef, 'nmBenef', nmBenef.slice(0, 70));
+
+    const groups = {};
+    for (const rec of records) {
+      if (!naturezaValida(rec.natureza_rendimento)) {
+        throw new Error(`Linha ${rec._source_row || 'N/A'}: natRend inválida para R-4010.`);
+      }
+      (groups[rec.natureza_rendimento] = groups[rec.natureza_rendimento] || []).push(rec);
+    }
+    for (const [natureza, recsNat] of Object.entries(groups)) {
+      const idePgto = addEl(doc, ideBenef, 'idePgto');
+      addEl(doc, idePgto, 'natRend', natureza);
+      for (const rec of recsNat) {
+        const infoPgto = addEl(doc, idePgto, 'infoPgto');
+        addEl(doc, infoPgto, 'dtFG', rec.data_pagamento || rec.data_emissao || `${year}-${String(month).padStart(2, '0')}-01`);
+        const bruto = Math.max(rec.valor_bruto || 0, rec.valor_isento || 0);
+        if (bruto > 0) addEl(doc, infoPgto, 'vlrRendBruto', fmtDec(bruto));
+        if (rec.valor_retido > 0) {
+          addEl(doc, infoPgto, 'vlrRendTrib', fmtDec(Math.max(bruto - (rec.valor_isento || 0), 0)));
+          addEl(doc, infoPgto, 'vlrIR', fmtDec(rec.valor_retido));
+        }
+        if (rec.valor_isento > 0) {
+          const rendIsento = addEl(doc, infoPgto, 'rendIsento');
+          const tp = rec.tp_isencao || '99';
+          addEl(doc, rendIsento, 'tpIsencao', tp);
+          addEl(doc, rendIsento, 'vlrIsento', fmtDec(rec.valor_isento));
+          if (tp === '99') addEl(doc, rendIsento, 'descRendimento', (rec.desc_isencao || rec.tipo_reembolso).slice(0, 100));
+        }
+      }
+    }
+  });
+}
+
 function buildFechamento(evento, perApur) {
   return buildXml('Reinf', '', (doc, root) => {
     const evt = addEl(doc, root, evento);
@@ -1380,7 +1531,7 @@ function buildFechamento(evento, perApur) {
   });
 }
 
-function buildR2099Fechamento(cnpjContrib, perApur, tpAmb, eventId) {
+function buildR2099Fechamento(cnpjContrib, perApur, tpAmb, eventId, nrInsc = cnpjContrib) {
   return buildXml('Reinf', 'http://www.reinf.esocial.gov.br/schemas/evtFechamento/v2_01_02', (doc, root) => {
     const evt = addEl(doc, root, 'evtFechaEvPer');
     evt.setAttribute('id', eventId);
@@ -1392,7 +1543,7 @@ function buildR2099Fechamento(cnpjContrib, perApur, tpAmb, eventId) {
 
     const ideContri = addEl(doc, evt, 'ideContri');
     addEl(doc, ideContri, 'tpInsc', '1');
-    addEl(doc, ideContri, 'nrInsc', cnpjContrib);
+    addEl(doc, ideContri, 'nrInsc', nrInsc);
 
     const infoFech = addEl(doc, evt, 'infoFech');
     // O XSD exige os 7 indicadores, nesta ordem; o gerador só produz R-2010 (serviços tomados).
@@ -1403,7 +1554,7 @@ function buildR2099Fechamento(cnpjContrib, perApur, tpAmb, eventId) {
   });
 }
 
-function buildR4099Fechamento(cnpjContrib, perApur, tpAmb, eventId) {
+function buildR4099Fechamento(cnpjContrib, perApur, tpAmb, eventId, nrInsc = cnpjContrib, fechRet = '0') {
   return buildXml('Reinf', 'http://www.reinf.esocial.gov.br/schemas/evt4099FechamentoDirf/v2_01_02', (doc, root) => {
     const evt = addEl(doc, root, 'evtFech');
     evt.setAttribute('id', eventId);
@@ -1415,10 +1566,10 @@ function buildR4099Fechamento(cnpjContrib, perApur, tpAmb, eventId) {
 
     const ideContri = addEl(doc, evt, 'ideContri');
     addEl(doc, ideContri, 'tpInsc', '1');
-    addEl(doc, ideContri, 'nrInsc', cnpjContrib);
+    addEl(doc, ideContri, 'nrInsc', nrInsc);
 
     const infoFech = addEl(doc, evt, 'infoFech');
-    addEl(doc, infoFech, 'fechRet', '0'); // 0 = fechamento; 1 seria reabertura
+    addEl(doc, infoFech, 'fechRet', fechRet); // 0 = fechamento; 1 = reabertura
   });
 }
 
@@ -1742,52 +1893,81 @@ function sanitizeFilename(s) {
 // ═══════════════════════════════════════════════════════════════════════════
 // Orquestrador EFD-Reinf
 // ═══════════════════════════════════════════════════════════════════════════
-function gerarXmlsReinf(arrayBuffer, filename, cnpjContrib, razaoSocial, month, year, tpAmb, cpfContato, classTrib) {
-  const records = readControlSheet(arrayBuffer, filename);
+// opts: nrInscModo ('8' raiz | '14' CNPJ completo), incluirR1000 (bool), fechamento ('0' fechar | 'nenhum'),
+// tpServico (padrão do R-2010), natRendPF (natureza do R-4010).
+function gerarXmlsReinf(arrayBuffer, filename, cnpjContrib, razaoSocial, month, year, tpAmb, cpfContato, classTrib, opts = {}) {
+  const records = aplicarPadroesReinf(readControlSheet(arrayBuffer, filename), opts);
   if (!records.length) throw new Error('Nenhum registro S2000/S4000 encontrado na planilha.');
 
   const issues = validateRecords(records);
   if (issues.length) throw new Error('Inconsistências:\n' + issues.join('\n'));
 
   const cnpj = digitsOnly(cnpjContrib);
+  const nrInsc = nrInscContribuinte(cnpj, opts.nrInscModo);
   const perApur = `${year}-${String(month).padStart(2,'0')}`;
+  const yyyymm = `${year}${String(month).padStart(2,'0')}`;
   let seqEvento = 1;
   const nextEventId = () => {
-    const id = makeReinfEventId('1', cnpj, seqEvento);
+    const id = makeReinfEventId('1', nrInsc, seqEvento);
     seqEvento += 1;
     return id;
   };
 
   const inssByPrestador = {};
   const federalByPrestador = {};
+  const pfByCpf = {};
   for (const rec of records) {
-    if (rec.serie_reinf === 'S2000') {
-      if (!inssByPrestador[rec.cnpj_emitente]) inssByPrestador[rec.cnpj_emitente] = [];
-      inssByPrestador[rec.cnpj_emitente].push(rec);
+    if (rec.cpf_beneficiario) {
+      (pfByCpf[rec.cpf_beneficiario] = pfByCpf[rec.cpf_beneficiario] || []).push(rec);
+    } else if (rec.serie_reinf === 'S2000') {
+      (inssByPrestador[rec.cnpj_emitente] = inssByPrestador[rec.cnpj_emitente] || []).push(rec);
     } else {
-      if (!federalByPrestador[rec.cnpj_emitente]) federalByPrestador[rec.cnpj_emitente] = [];
-      federalByPrestador[rec.cnpj_emitente].push(rec);
+      (federalByPrestador[rec.cnpj_emitente] = federalByPrestador[rec.cnpj_emitente] || []).push(rec);
     }
   }
+  const fechar = (opts.fechamento || '0') === '0';
 
   const xmls = {};
-  xmls['R-1000_Cadastro_Empresa.xml'] = buildR1000(cnpj, razaoSocial, cpfContato, classTrib, tpAmb, nextEventId(), perApur);
+  if (opts.incluirR1000 !== false) {
+    xmls['R-1000_Cadastro_Empresa.xml'] =
+      buildR1000(nrInsc, razaoSocial, cpfContato, classTrib, tpAmb, nextEventId(), perApur);
+  }
 
   for (const [prest, recs] of Object.entries(inssByPrestador)) {
-    xmls[`INSS_R2010/R2010_CNPJ_${prest}_${year}${String(month).padStart(2,'0')}.xml`] =
-      buildR2010(cnpj, prest, recs, month, year, tpAmb, nextEventId());
+    xmls[`INSS_R2010/R2010_CNPJ_${prest}_${yyyymm}.xml`] =
+      buildR2010(cnpj, prest, recs, month, year, tpAmb, nextEventId(), nrInsc);
   }
-  if (Object.keys(inssByPrestador).length)
-    xmls['INSS_R2010/R2099_Fechamento.xml'] = buildR2099Fechamento(cnpj, perApur, tpAmb, nextEventId());
+  if (fechar && Object.keys(inssByPrestador).length)
+    xmls['INSS_R2010/R2099_Fechamento.xml'] = buildR2099Fechamento(cnpj, perApur, tpAmb, nextEventId(), nrInsc);
 
   for (const [prest, recs] of Object.entries(federalByPrestador)) {
-    xmls[`Federais_R4020/R4020_CNPJ_${prest}_${year}${String(month).padStart(2,'0')}.xml`] =
-      buildR4020(cnpj, prest, recs, month, year, tpAmb, nextEventId());
+    xmls[`Federais_R4020/R4020_CNPJ_${prest}_${yyyymm}.xml`] =
+      buildR4020(cnpj, prest, recs, month, year, tpAmb, nextEventId(), nrInsc);
   }
-  if (Object.keys(federalByPrestador).length)
-    xmls['Federais_R4020/R4099_Fechamento.xml'] = buildR4099Fechamento(cnpj, perApur, tpAmb, nextEventId());
+  for (const [cpf, recs] of Object.entries(pfByCpf)) {
+    xmls[`Retencoes_PF_R4010/R4010_CPF_${cpf}_${yyyymm}.xml`] =
+      buildR4010(cnpj, cpf, recs, month, year, tpAmb, nextEventId(), nrInsc);
+  }
+  const temSerie4000 = Object.keys(federalByPrestador).length || Object.keys(pfByCpf).length;
+  if (fechar && temSerie4000) {
+    const pasta = Object.keys(federalByPrestador).length ? 'Federais_R4020' : 'Retencoes_PF_R4010';
+    xmls[`${pasta}/R4099_Fechamento.xml`] = buildR4099Fechamento(cnpj, perApur, tpAmb, nextEventId(), nrInsc, '0');
+  }
 
   return xmls;
+}
+
+// nrInsc de ideContri: raiz de 8 dígitos, exceto Administração Pública Direta Federal (CNPJ completo).
+function nrInscContribuinte(cnpj, modo) {
+  return modo === '14' ? cnpj : cnpj.slice(0, 8);
+}
+
+// Só o R-4099 de reabertura (fechRet=1), para corrigir eventos de um período já fechado.
+function gerarReaberturaReinf(cnpjContrib, month, year, tpAmb, opts = {}) {
+  const cnpj = digitsOnly(cnpjContrib);
+  const nrInsc = nrInscContribuinte(cnpj, opts.nrInscModo);
+  const perApur = `${year}-${String(month).padStart(2,'0')}`;
+  return { 'R4099_Reabertura.xml': buildR4099Fechamento(cnpj, perApur, tpAmb, makeReinfEventId('1', nrInsc, 1), nrInsc, '1') };
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -2278,6 +2458,18 @@ async function runBoletoExtraction() {
   }
 }
 
+function opcoesReinfDaTela() {
+  const valor = (id) => (document.getElementById(id) || {}).value || '';
+  const r1000 = document.getElementById('reinf-incluir-r1000');
+  return {
+    nrInscModo: valor('reinf-nrinsc-modo') || '8',
+    fechamento: valor('reinf-fechamento') || '0',
+    tpServico: digitsOnly(valor('reinf-tp-servico')),
+    natRendPF: valor('reinf-natrend-pf'),
+    incluirR1000: r1000 ? r1000.checked : true,
+  };
+}
+
 async function runReinf() {
   const fileInput = document.getElementById('reinf-file');
   const cnpj = document.getElementById('reinf-cnpj').value.trim();
@@ -2294,10 +2486,13 @@ async function runReinf() {
   const cnpjDigits = digitsOnly(cnpj);
   const cpfCtt = digitsOnly(cpfCttRaw);
 
-  if (!fileInput.files.length) { setStatus('reinf','error','Selecione um arquivo XLSX ou CSV.'); return; }
+  const opts = opcoesReinfDaTela();
+  const reabrir = opts.fechamento === 'reabrir';
+
+  if (!reabrir && !fileInput.files.length) { setStatus('reinf','error','Selecione um arquivo XLSX ou CSV.'); return; }
   if (!cnpjDigits || cnpjDigits.length !== 14) { setStatus('reinf','error','Informe um CNPJ válido com 14 dígitos.'); return; }
-  if (!razao) { setStatus('reinf','error','Informe a Razão Social.'); return; }
-  if (!isValidCpf(cpfCtt)) { setStatus('reinf','error','Informe um CPF de contato válido para o R-1000.'); return; }
+  if (!reabrir && opts.incluirR1000 && !razao) { setStatus('reinf','error','Informe a Razão Social.'); return; }
+  if (!reabrir && opts.incluirR1000 && !isValidCpf(cpfCtt)) { setStatus('reinf','error','Informe um CPF de contato válido para o R-1000.'); return; }
   if (!/^\d{2}$/.test(String(classTrib || ''))) { setStatus('reinf','error','Classificação Tributária inválida (use 2 dígitos).'); return; }
   if (tpAmb !== '1' && tpAmb !== '2') { setStatus('reinf','error','Ambiente inválido.'); return; }
   if (!mes || mes < 1 || mes > 12) { setStatus('reinf','error','Mês inválido (1–12).'); return; }
@@ -2315,16 +2510,21 @@ async function runReinf() {
       );
     }
 
-    const file = fileInput.files[0];
-    const buf = await file.arrayBuffer();
-    const xmls = gerarXmlsReinf(buf, file.name, cnpjDigits, razao, mes, ano, tpAmb, cpfCtt, classTrib);
+    let xmls;
+    if (reabrir) {
+      xmls = gerarReaberturaReinf(cnpjDigits, mes, ano, tpAmb, opts);
+    } else {
+      const file = fileInput.files[0];
+      const buf = await file.arrayBuffer();
+      xmls = gerarXmlsReinf(buf, file.name, cnpjDigits, razao, mes, ano, tpAmb, cpfCtt, classTrib, opts);
+    }
 
     const zip = new JSZip();
     for (const [path, content] of Object.entries(xmls)) {
       zip.file(path, content);
     }
     const zipBlob = await zip.generateAsync({ type: 'blob' });
-    const zipName = `EFD_Reinf_${ano}${String(mes).padStart(2,'0')}.zip`;
+    const zipName = `EFD_Reinf_${ano}${String(mes).padStart(2,'0')}${reabrir ? '_reabertura' : ''}.zip`;
 
     setStatus('reinf', 'ok',
       `✓ ${Object.keys(xmls).length} arquivo(s) XML gerado(s).\n` +
@@ -2369,7 +2569,7 @@ async function runReinfPrecheck() {
 
     const file = fileInput.files[0];
     const buf = await file.arrayBuffer();
-    const records = readControlSheet(buf, file.name);
+    const records = aplicarPadroesReinf(readControlSheet(buf, file.name), opcoesReinfDaTela());
     if (!records.length) {
       throw new Error('Nenhum registro encontrado na planilha para validação.');
     }
