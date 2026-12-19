@@ -1188,7 +1188,7 @@ function inferIsenImun(records) {
   return hasImune ? '3' : '2';
 }
 
-function buildR1000(cnpj, razaoSocial, cpfContato, classTrib, tpAmb, eventId) {
+function buildR1000(cnpj, razaoSocial, cpfContato, classTrib, tpAmb, eventId, iniValid) {
   return buildXml('Reinf', 'http://www.reinf.esocial.gov.br/schemas/evtInfoContribuinte/v2_01_02', (doc, root) => {
     const evt = addEl(doc, root, 'evtInfoContri');
     evt.setAttribute('id', eventId);
@@ -1204,8 +1204,8 @@ function buildR1000(cnpj, razaoSocial, cpfContato, classTrib, tpAmb, eventId) {
     const infoContri = addEl(doc, evt, 'infoContri');
     const inclusao = addEl(doc, infoContri, 'inclusao');
     const idePeriodo = addEl(doc, inclusao, 'idePeriodo');
-    const now = new Date();
-    const iniValid = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    // Vigência a partir do período apurado: com o mês corrente, eventos de meses anteriores
+    // ficariam sem R-1000 vigente e a Receita os rejeitaria.
     addEl(doc, idePeriodo, 'iniValid', iniValid);
 
     const infoCadastro = addEl(doc, inclusao, 'infoCadastro');
@@ -1395,7 +1395,11 @@ function buildR2099Fechamento(cnpjContrib, perApur, tpAmb, eventId) {
     addEl(doc, ideContri, 'nrInsc', cnpjContrib);
 
     const infoFech = addEl(doc, evt, 'infoFech');
+    // O XSD exige os 7 indicadores, nesta ordem; o gerador só produz R-2010 (serviços tomados).
     addEl(doc, infoFech, 'evtServTm', 'S');
+    for (const flag of ['evtServPr', 'evtAssDespRec', 'evtAssDespRep', 'evtComProd', 'evtCPRB', 'evtAquis']) {
+      addEl(doc, infoFech, flag, 'N');
+    }
   });
 }
 
@@ -1414,7 +1418,7 @@ function buildR4099Fechamento(cnpjContrib, perApur, tpAmb, eventId) {
     addEl(doc, ideContri, 'nrInsc', cnpjContrib);
 
     const infoFech = addEl(doc, evt, 'infoFech');
-    addEl(doc, infoFech, 'fechRet', '1');
+    addEl(doc, infoFech, 'fechRet', '0'); // 0 = fechamento; 1 seria reabertura
   });
 }
 
@@ -1767,7 +1771,7 @@ function gerarXmlsReinf(arrayBuffer, filename, cnpjContrib, razaoSocial, month, 
   }
 
   const xmls = {};
-  xmls['R-1000_Cadastro_Empresa.xml'] = buildR1000(cnpj, razaoSocial, cpfContato, classTrib, tpAmb, nextEventId());
+  xmls['R-1000_Cadastro_Empresa.xml'] = buildR1000(cnpj, razaoSocial, cpfContato, classTrib, tpAmb, nextEventId(), perApur);
 
   for (const [prest, recs] of Object.entries(inssByPrestador)) {
     xmls[`INSS_R2010/R2010_CNPJ_${prest}_${year}${String(month).padStart(2,'0')}.xml`] =
