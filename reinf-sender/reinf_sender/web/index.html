@@ -53,9 +53,17 @@
       <div id="confirmar-producao" hidden>
         <label>Para enviar à PRODUÇÃO, digite PRODUCAO <input type="text" id="confirmacao" autocomplete="off"></label>
       </div>
-      <button id="btn-validar" class="secundario">Validar (não envia)</button>
-      <button id="btn-enviar">Enviar à Receita</button>
+      <button id="btn-validar" class="secundario">Validar e conferir valores (não envia)</button>
+      <button id="btn-enviar" disabled>Enviar à Receita</button>
+      <p class="nota" id="nota-enviar">Valide o ZIP e confira os valores antes de enviar.</p>
       <div id="res-eventos" class="resultado" hidden></div>
+      <div id="conferencia" hidden>
+        <h3>Conferência de valores</h3>
+        <p class="nota">O que os eventos desta etapa declaram, por beneficiário, e os totais do período. Compare com a planilha de controle.</p>
+        <div id="conferencia-tabelas"></div>
+        <label class="radio conferi"><input type="checkbox" id="conferi"> Conferi os valores com a planilha de controle</label>
+      </div>
+      <p id="acompanhamento" class="nota" role="status" hidden></p>
     </section>
 
     <section id="sec-lotes">
@@ -68,6 +76,14 @@
       </table>
       <div id="detalhe-lote" class="resultado" hidden></div>
       <p class="nota">Registro local: <span id="caminho-registro"></span></p>
+    </section>
+
+    <section id="sec-comprovante" hidden>
+      <div class="nao-imprimir">
+        <button id="btn-imprimir">Imprimir / salvar em PDF</button>
+        <button id="btn-fechar-comprovante" class="secundario">Fechar comprovante</button>
+      </div>
+      <div id="comprovante"></div>
     </section>
   </main>
 

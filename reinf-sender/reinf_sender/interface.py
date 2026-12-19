@@ -46,7 +46,7 @@ from importlib import resources
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import __version__, entrada, operacoes, registro, simulador
+from . import __version__, entrada, operacoes, registro, simulador, valores
 from .certificado import CertificadoA1, CertificadoInvalidoError
 from .cliente import ReinfCliente, ReinfErroComunicacao
 from .transmissao import TransmissaoError
@@ -223,7 +223,11 @@ def api_testar(estado: Estado, dados: dict) -> dict:
 
 def api_validar(estado: Estado, dados: dict) -> dict:
     eventos, aviso = _eventos(estado, dados)
-    return {"aviso": aviso, "eventos": operacoes.validar(eventos, estado.cliente(_ambiente(dados)))}
+    return {
+        "aviso": aviso,
+        "eventos": operacoes.validar(eventos, estado.cliente(_ambiente(dados))),
+        "valores": valores.conferencia((e.xml, e.referencia_origem) for e in eventos),
+    }
 
 
 def api_enviar(estado: Estado, dados: dict) -> dict:
@@ -256,6 +260,19 @@ def api_lotes(estado: Estado, dados: dict) -> dict:
     return {"lotes": [operacoes.lote_como_dict(lote) for lote in reversed(reg.lotes())]}
 
 
+def api_comprovante(estado: Estado, dados: dict) -> dict:
+    """Recibos e valores de um lote, para o comprovante imprimível."""
+    ambiente = _ambiente(dados)
+    reg = estado.registro_de(ambiente)
+    try:
+        lote = reg.lote(int(dados.get("lote")))
+    except (TypeError, ValueError) as exc:
+        raise ErroApi("Lote inválido.") from exc
+    if lote is None:
+        raise ErroApi("Lote não encontrado.", HTTPStatus.NOT_FOUND)
+    return valores.comprovante(lote, reg.eventos(lote["id"]), simulacao=ambiente == SIMULACAO)
+
+
 ROTAS = {
     "/api/estado": api_estado,
     "/api/certificado": api_certificado,
@@ -266,8 +283,9 @@ ROTAS = {
     "/api/enviar": api_enviar,
     "/api/consultar": api_consultar,
     "/api/lotes": api_lotes,
+    "/api/comprovante": api_comprovante,
 }
-ROTAS_LEITURA = {"/api/estado", "/api/lotes"}
+ROTAS_LEITURA = {"/api/estado", "/api/lotes", "/api/comprovante"}
 
 
 # --------------------------------------------------------------- servidor
@@ -343,7 +361,7 @@ def criar_handler(estado: Estado):
             if url.path in ROTAS_LEITURA:
                 if not self._chave_api_valida():
                     return self._json(HTTPStatus.FORBIDDEN, {"erro": MENSAGEM_SEM_CHAVE})
-                dados = {chave: valores[0] for chave, valores in parse_qs(url.query).items()}
+                dados = {chave: lista[0] for chave, lista in parse_qs(url.query).items()}
                 return self._executar(url.path, dados)
             return self._responder(HTTPStatus.NOT_FOUND, b"", "text/plain")
 

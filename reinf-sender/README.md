@@ -23,8 +23,20 @@ O `.exe` é gerado pelo GitHub Actions (workflow `reinf-sender`) a cada alteraç
 2. Dê duplo clique em `reinf-sender.exe`. Abre uma janela preta (feche-a para encerrar) e o navegador com a interface.
 3. Carregue o certificado A1 (.pfx) e digite a senha.
 4. Escolha o ambiente (produção restrita para testes) e clique em **Testar conexão**.
-5. Escolha o ZIP, clique em **Validar** e depois em **Enviar à Receita**.
-6. Alguns minutos depois, clique em **Consultar lotes em processamento** para ver recibos ou ocorrências de cada evento.
+5. Escolha o ZIP e clique em **Validar e conferir valores**. Aparece a **Conferência de valores**: uma tabela por
+   tipo de evento (R-2010, R-4020, R-4010) com cada beneficiário, o período, o valor bruto, as bases e as retenções,
+   e a linha de total do período. Pontos suspeitos ficam marcados (retenção maior que a base, base maior que o bruto,
+   total do R-2010 diferente da soma das notas, INSS fora de 11% ou 3,5%, isento maior que o bruto).
+6. Compare com a planilha de controle e marque **Conferi os valores com a planilha de controle**. Só então o botão
+   **Enviar à Receita** libera. Trocar o ZIP, uma opção ou o ambiente exige validar de novo. Etapas sem valores
+   (R-1000, fechamentos) liberam depois de validar.
+7. Depois do envio a página consulta sozinha (a cada minuto; na simulação, a cada 4 s) e, quando a Receita termina,
+   abre o **comprovante** logo abaixo: contribuinte, lote, protocolo, recibo de cada evento com os valores e os
+   totais dos eventos aceitos. **Imprimir / salvar em PDF** usa o diálogo de impressão do navegador. Nada novo é
+   instalado nem gravado, e não abre outra janela. O comprovante de qualquer lote fica no botão **Comprovante** da
+   lista. Se a Receita demorar mais de 20 minutos, use **Consultar lotes em processamento** depois.
+
+Pela linha de comando, `validar` imprime a mesma conferência (valores por beneficiário e totais do período).
 
 ## Modo simulação (sem certificado e sem internet)
 

@@ -25,9 +25,10 @@ import argparse
 import getpass
 import os
 import sys
+from decimal import Decimal
 from pathlib import Path
 
-from . import __version__, entrada, operacoes, registro, simulador
+from . import __version__, entrada, operacoes, registro, simulador, valores
 from .certificado import CertificadoA1, CertificadoInvalidoError
 from .cliente import ReinfCliente, ReinfErroComunicacao
 from .lote import MAX_EVENTOS_POR_LOTE
@@ -122,6 +123,30 @@ def _eventos_selecionados(args):
     return eventos
 
 
+def _imprimir_conferencia(conferencia: dict) -> None:
+    """Valores por beneficiário e totais do período, para comparar com a planilha de controle."""
+    if not conferencia["eventos"]:
+        return
+    rotulos = {tipo: {c["campo"]: c["rotulo"] for c in campos} for tipo, campos in conferencia["campos"].items()}
+
+    def _valores(tipo: str, dados: dict) -> str:
+        return "; ".join(
+            f"{rotulos[tipo][campo]} {valores.formatar_brl(valor)}" for campo, valor in dados.items() if Decimal(valor)
+        )
+
+    print("\nConferência de valores (compare com a planilha de controle):")
+    for evento in conferencia["eventos"]:
+        quem = " ".join(filter(None, [evento["beneficiario"], evento["nome"]]))
+        retif = " (retificação)" if evento["retificacao"] else ""
+        print(f"  {evento['tipo']} {evento['per_apur']} {quem}{retif}: {_valores(evento['tipo'], evento['valores'])}")
+        for aviso in evento["avisos"]:
+            print(f"      ATENÇÃO: {aviso}")
+    for total in conferencia["totais"]:
+        print(f"  TOTAL {total['tipo']} {total['per_apur']} ({total['eventos']} evento(s)): "
+              f"{_valores(total['tipo'], total['valores'])}")
+    print()
+
+
 def cmd_validar(args) -> None:
     cert = _carregar_certificado(args)
     eventos = _eventos_selecionados(args)
@@ -131,6 +156,7 @@ def cmd_validar(args) -> None:
             print(f"OK    {item['tipo']:7} {item['id_evento']}  {item['origem']}")
         else:
             print(f"ERRO  {item['erro']}")
+    _imprimir_conferencia(valores.conferencia((e.xml, e.referencia_origem) for e in eventos))
     erros = sum(not item["ok"] for item in resultado)
     print(f"{len(resultado) - erros} de {len(resultado)} eventos prontos para envio. Nada foi enviado.")
     if erros:

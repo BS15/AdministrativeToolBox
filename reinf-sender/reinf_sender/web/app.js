@@ -61,7 +61,10 @@ function simulacao() { return ambiente() === "S"; }
 async function ocupado(botao, acao) {
   const botoes = document.querySelectorAll("button");
   botoes.forEach((b) => { b.disabled = true; });
-  try { await acao(); } catch (e) { aviso(e.message); } finally { botoes.forEach((b) => { b.disabled = false; }); }
+  try { await acao(); } catch (e) { aviso(e.message); } finally {
+    botoes.forEach((b) => { b.disabled = false; });
+    atualizarEnviar();
+  }
 }
 
 function mostrar(caixa, conteudo, tipo) {
@@ -145,10 +148,117 @@ function tabelaValidacao(r) {
   return frag;
 }
 
+// ------------------------------------------------------ conferência de valores
+// O botão Enviar só libera depois de validar este ZIP com estas opções e marcar "Conferi".
+// Mudar o arquivo, uma opção ou o ambiente exige validar de novo.
+const conferencia = { validado: false, temValores: false };
+
+const FORMATO_BRL = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+function brl(valor) { return FORMATO_BRL.format(Number(valor || 0)); }
+
+function formatarPeriodo(per) { return /^\d{4}-\d{2}$/.test(per || "") ? `${per.slice(5)}/${per.slice(0, 4)}` : (per || "-"); }
+
+function formatarInscricao(n) {
+  const d = String(n || "");
+  if (d.length === 14) return d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
+  if (d.length === 11) return d.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4");
+  if (d.length === 8) return d.replace(/^(\d{2})(\d{3})(\d{3})$/, "$1.$2.$3");
+  return d || "-";
+}
+
+const NOMES_TIPO = { "R-2010": "R-2010 · INSS retido de serviços tomados", "R-4020": "R-4020 · Pagamentos a pessoa jurídica",
+  "R-4010": "R-4010 · Pagamentos a pessoa física" };
+
+// Só as colunas com algum valor diferente de zero no tipo (as demais ficariam vazias).
+function colunasUsadas(campos, linhas) {
+  return campos.filter((c) => linhas.some((l) => Number(l.valores[c.campo] || 0) !== 0));
+}
+
+// Uma tabela por tipo de evento: uma linha por beneficiário e a linha de total por período.
+// extras(linha) devolve células a mais no fim (ex.: recibo no comprovante).
+function tabelasDeValores(dados, opcoes = {}) {
+  const frag = document.createDocumentFragment();
+  for (const tipo of Object.keys(dados.campos)) {
+    const linhas = dados.eventos.filter((e) => e.tipo === tipo);
+    if (!linhas.length) continue;
+    const totais = dados.totais.filter((t) => t.tipo === tipo);
+    let colunas = colunasUsadas(dados.campos[tipo], [...linhas, ...totais]);
+    if (!colunas.length) colunas = dados.campos[tipo].slice(0, 1);
+    frag.append(el("h4", NOMES_TIPO[tipo] || tipo));
+    const tabela = el("table", null, "valores");
+    tabela.append(el("thead"));
+    const cab = el("tr");
+    ["Beneficiário", "Período", ...colunas.map((c) => c.rotulo), ...(opcoes.cabecalhosExtras || [])].forEach((t, i) => {
+      cab.append(el("th", t, i >= 2 && i < 2 + colunas.length ? "num" : ""));
+    });
+    tabela.tHead.append(cab);
+    const corpo = el("tbody");
+    for (const l of linhas) {
+      const tr = el("tr", null, l.avisos && l.avisos.length ? "com-aviso" : "");
+      const quem = el("td");
+      quem.append(el("div", formatarInscricao(l.beneficiario)));
+      if (l.nome) quem.append(el("div", l.nome, "nota"));
+      if (l.retificacao) quem.append(el("div", "retificação", "selo-retif"));
+      for (const a of l.avisos || []) quem.append(el("div", "Atenção: " + a, "aviso-valor"));
+      tr.append(quem, el("td", formatarPeriodo(l.per_apur)));
+      colunas.forEach((c) => tr.append(el("td", brl(l.valores[c.campo]), "num")));
+      (opcoes.extras ? opcoes.extras(l) : []).forEach((td) => tr.append(td));
+      corpo.append(tr);
+    }
+    tabela.append(corpo);
+    const rodape = el("tfoot");
+    for (const t of totais) {
+      const tr = el("tr");
+      tr.append(el("td", `Total (${t.eventos} evento${t.eventos === 1 ? "" : "s"})`), el("td", formatarPeriodo(t.per_apur)));
+      colunas.forEach((c) => tr.append(el("td", brl(t.valores[c.campo]), "num")));
+      (opcoes.cabecalhosExtras || []).forEach(() => tr.append(el("td")));
+      rodape.append(tr);
+    }
+    tabela.append(rodape);
+    frag.append(tabela);
+  }
+  return frag;
+}
+
+function mostrarConferencia(valores) {
+  const caixa = $("conferencia-tabelas");
+  caixa.replaceChildren();
+  conferencia.temValores = valores.eventos.length > 0;
+  if (!conferencia.temValores) {
+    caixa.append(el("p", "Esta etapa não declara valores (tabela do contribuinte ou fechamento). Pode enviar depois de validar."));
+  } else {
+    if (valores.avisos) {
+      caixa.append(el("p", `${valores.avisos} ponto(s) de atenção marcados abaixo. Confira antes de enviar.`, "aviso-valor"));
+    }
+    caixa.append(tabelasDeValores(valores));
+  }
+  $("conferi").checked = false;
+  $("conferi").parentElement.hidden = !conferencia.temValores;
+  $("conferencia").hidden = false;
+}
+
+function invalidarConferencia() {
+  conferencia.validado = false;
+  $("conferencia").hidden = true;
+  $("conferi").checked = false;
+  atualizarEnviar();
+}
+
+function atualizarEnviar() {
+  const pronto = conferencia.validado && (!conferencia.temValores || $("conferi").checked);
+  $("btn-enviar").disabled = !pronto;
+  $("nota-enviar").textContent = !conferencia.validado ? "Valide o ZIP e confira os valores antes de enviar."
+    : pronto ? "Valores conferidos. Pode enviar." : "Marque \"Conferi os valores\" para liberar o envio.";
+}
+
 async function validar() {
+  invalidarConferencia();
   try {
     const r = await api("/api/validar", await dadosZip());
-    mostrar("res-eventos", tabelaValidacao(r), r.eventos.every((i) => i.ok) ? "ok" : "erro");
+    const tudoOk = r.eventos.every((i) => i.ok);
+    mostrar("res-eventos", tabelaValidacao(r), tudoOk ? "ok" : "erro");
+    mostrarConferencia(r.valores);
+    conferencia.validado = tudoOk;
   } catch (e) { mostrar("res-eventos", e.message, "erro"); throw e; }
 }
 
@@ -159,6 +269,8 @@ async function enviar() {
     : dados.ambiente === 1 ? "PRODUÇÃO (declaração real)" : "produção restrita (testes)";
   if (!window.confirm(`Enviar os eventos para ${destino}?`)) return;
   try {
+    pararAcompanhamento();
+    $("sec-comprovante").hidden = true;
     const r = await api("/api/enviar", dados);
     const texto = (r.aviso ? r.aviso + "\n\n" : "") + r.lotes.map((l) =>
       `Lote ${l.id}: ${l.status}  protocolo ${l.protocolo || "-"}  ${l.descricao || ""}`).join("\n") +
@@ -166,8 +278,120 @@ async function enviar() {
         : "\n\nConsulte em alguns minutos para obter os recibos.");
     mostrar("res-eventos", texto, r.lotes.every((l) => l.status === "EM_PROCESSAMENTO") ? "ok" : "erro");
     $("confirmacao").value = "";
+    invalidarConferencia();
     await listarLotes();
+    const emProcessamento = r.lotes.filter((l) => l.status === "EM_PROCESSAMENTO").map((l) => l.id);
+    if (emProcessamento.length) acompanhar(emProcessamento, dados.ambiente);
   } catch (e) { mostrar("res-eventos", e.message, "erro"); throw e; }
+}
+
+// ------------------------------------------- acompanhamento e comprovante
+// Depois do envio a página consulta sozinha até a Receita processar os lotes e então abre o
+// comprovante aqui mesmo (nenhuma janela nova, nenhum arquivo gravado: imprimir ou salvar em
+// PDF fica com o diálogo do navegador).
+const INTERVALO_CONSULTA = { S: 4000, real: 60000 };
+const MAXIMO_CONSULTAS = { S: 10, real: 20 };
+let acompanhamento = null;
+
+function acompanhar(ids, amb) {
+  clearTimeout(acompanhamento && acompanhamento.timer);
+  const chave = amb === "S" ? "S" : "real";
+  acompanhamento = { ids: new Set(ids), amb, tentativas: 0, timer: null };
+  const linha = $("acompanhamento");
+  const segundos = INTERVALO_CONSULTA[chave] / 1000;
+  linha.textContent = `Acompanhando o processamento (consulta a cada ${segundos} s). O comprovante abre aqui quando a Receita terminar.`;
+  linha.hidden = false;
+  const atual = acompanhamento;
+  const passo = async () => {
+    if (acompanhamento !== atual) return;
+    atual.tentativas += 1;
+    try {
+      const r = await api("/api/consultar", { ambiente: amb });
+      const prontos = r.lotes.filter((l) => atual.ids.has(l.id) && l.status !== "EM_PROCESSAMENTO").map((l) => l.id);
+      const pendentes = [...atual.ids].filter((id) => !prontos.includes(id) && r.lotes.some((l) => l.id === id));
+      prontos.forEach((id) => atual.ids.delete(id));
+      // Lote que já não aparece entre os em processamento foi consultado por outro caminho: abre também.
+      [...atual.ids].filter((id) => !pendentes.includes(id)).forEach((id) => { prontos.push(id); atual.ids.delete(id); });
+      if (prontos.length) {
+        await listarLotes();
+        await abrirComprovante(prontos, amb);
+      }
+      if (!atual.ids.size) { linha.textContent = "Processamento concluído. O comprovante está abaixo."; return; }
+    } catch (e) {
+      linha.textContent = `Não foi possível consultar agora (${e.message}). Use "Consultar lotes em processamento".`;
+      return;
+    }
+    if (atual.tentativas >= MAXIMO_CONSULTAS[chave]) {
+      linha.textContent = "A Receita ainda não terminou. Use \"Consultar lotes em processamento\" mais tarde; o comprovante fica em cada lote.";
+      return;
+    }
+    atual.timer = setTimeout(passo, INTERVALO_CONSULTA[chave]);
+  };
+  atual.timer = setTimeout(passo, INTERVALO_CONSULTA[chave]);
+}
+
+function pararAcompanhamento() {
+  if (acompanhamento) clearTimeout(acompanhamento.timer);
+  acompanhamento = null;
+  $("acompanhamento").hidden = true;
+}
+
+function nomeAmbienteComprovante(c) {
+  return c.simulacao ? "SIMULAÇÃO (sem valor fiscal)" : c.lote.ambiente === 1 ? "Produção" : "Produção restrita (testes, sem valor fiscal)";
+}
+
+function blocoComprovante(c) {
+  const bloco = el("article", null, "comprovante" + (c.simulacao ? " comprovante-simulacao" : ""));
+  if (c.simulacao) bloco.append(el("div", "SIMULAÇÃO · SEM VALOR", "marca-simulacao"));
+  bloco.append(el("h2", "Comprovante de envio · EFD-Reinf"));
+  const dl = el("dl");
+  const dataHora = (v) => (v ? new Date(v).toLocaleString("pt-BR") : "-");
+  const tipoInsc = c.contribuinte.tp_insc !== "1" ? "CPF " : c.contribuinte.nr_insc.length === 8 ? "CNPJ (raiz) " : "CNPJ ";
+  const contribuinte = tipoInsc + formatarInscricao(c.contribuinte.nr_insc);
+  [["Contribuinte", contribuinte], ["Ambiente", nomeAmbienteComprovante(c)], ["Lote", `${c.lote.id} · ${c.lote.status}`],
+    ["Protocolo", c.lote.protocolo || "-"], ["Enviado em", dataHora(c.lote.enviado_em)],
+    ["Consultado em", dataHora(c.lote.consultado_em)]].forEach(([r, v]) => dl.append(el("dt", r), el("dd", v)));
+  bloco.append(dl);
+  const comValores = c.eventos.filter((e) => e.beneficiario);
+  const semValores = c.eventos.filter((e) => !e.beneficiario);
+  const recibo = (e) => {
+    const td = el("td");
+    td.append(el("div", e.recibo || "sem recibo", e.recibo ? "recibo" : "st-REJEITADO"));
+    td.append(el("div", `${e.status}${e.processado_em ? " · " + dataHora(e.processado_em) : ""}`, "nota"));
+    return [td];
+  };
+  if (comValores.length) {
+    bloco.append(tabelasDeValores({ campos: c.campos, eventos: comValores, totais: c.totais },
+      { cabecalhosExtras: ["Recibo"], extras: recibo }));
+    bloco.append(el("p", "Os totais somam só os eventos com recibo.", "nota"));
+  }
+  if (semValores.length) {
+    const tabela = el("table");
+    tabela.append(el("thead"));
+    const cab = el("tr");
+    ["Evento", "Id", "Recibo", "Status"].forEach((t) => cab.append(el("th", t)));
+    tabela.tHead.append(cab);
+    const corpo = el("tbody");
+    for (const e of semValores) {
+      const tr = el("tr");
+      tr.append(el("td", e.tipo), el("td", e.id_evento), el("td", e.recibo || "-", e.recibo ? "recibo" : ""), el("td", e.status, "st-" + e.status));
+      corpo.append(tr);
+    }
+    tabela.append(corpo);
+    bloco.append(el("h4", "Tabelas e fechamentos"), tabela);
+  }
+  return bloco;
+}
+
+async function abrirComprovante(ids, amb = ambiente()) {
+  const caixa = $("comprovante");
+  caixa.replaceChildren();
+  for (const id of ids) {
+    const c = await api(`/api/comprovante?lote=${encodeURIComponent(id)}&ambiente=${encodeURIComponent(amb)}`, null, "GET");
+    caixa.append(blocoComprovante(c));
+  }
+  $("sec-comprovante").hidden = false;
+  $("sec-comprovante").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 // ------------------------------------------------------------------ lotes
@@ -181,6 +405,11 @@ async function listarLotes() {
     ver.addEventListener("click", () => ocupado(ver, () => detalharLote(l.id)));
     const acao = el("td");
     acao.append(ver);
+    if (l.status !== "EM_PROCESSAMENTO" && l.protocolo) {
+      const comp = el("button", "Comprovante", "secundario");
+      comp.addEventListener("click", () => ocupado(comp, () => abrirComprovante([l.id])));
+      acao.append(comp);
+    }
     const nomeAmbiente = simulacao() ? "Simulação" : l.ambiente === 1 ? "Produção" : "Restrita";
     linha.append(el("td", l.id), el("td", nomeAmbiente), el("td", l.status, "st-" + l.status),
       el("td", l.protocolo || "-"), el("td", l.enviado_em ? new Date(l.enviado_em).toLocaleString("pt-BR") : "-"), acao);
@@ -244,6 +473,9 @@ function aoMudarAmbiente() {
   $("detalhe-lote").hidden = true;
   $("res-testar").hidden = true;
   $("res-eventos").hidden = true;
+  $("sec-comprovante").hidden = true;
+  pararAcompanhamento();
+  invalidarConferencia();
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
@@ -260,6 +492,12 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("btn-enviar").addEventListener("click", (ev) => ocupado(ev.target, enviar));
   $("btn-consultar").addEventListener("click", (ev) => ocupado(ev.target, consultar));
   $("btn-atualizar").addEventListener("click", (ev) => ocupado(ev.target, listarLotes));
+  $("conferi").addEventListener("change", atualizarEnviar);
+  ["zip-arquivo", "zip-tudo", "zip-retificar", "zip-fechar-rejeicoes"].forEach((id) => {
+    $(id).addEventListener("change", invalidarConferencia);
+  });
+  $("btn-imprimir").addEventListener("click", () => window.print());
+  $("btn-fechar-comprovante").addEventListener("click", () => { $("sec-comprovante").hidden = true; });
   document.querySelectorAll("input[name=ambiente]").forEach((r) => r.addEventListener("change", () => {
     aoMudarAmbiente();
     ocupado(null, listarLotes);
