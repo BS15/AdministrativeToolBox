@@ -85,11 +85,14 @@ Entradas: o **relatório de pagamentos** do SISCAC (`.csv`: blocos "Pago - dd/mm
 Algoritmo determinístico, chave = **nº do lançamento**:
 
 1. Lê as guias e os itens com Imposto preenchido; confere se a soma dos itens dá o valor da guia.
-2. Lê os débitos (recolhimentos) de todos os razões.
-3. Família do imposto/conta: INSS, ISS (qualquer "ISS - PMx") ou COSIRF (IRRF/CSLL/COFINS/PIS, agregada ou individuais).
-4. Cada item: **OK** (débito com mesmo nº, família, valor e data); **pagamento sem débito nos razões** (recolhimento lançado em outra conta); **conta trocada** (débito em conta de outra família, ex.: ISS no COSIRF); **valor diferente**; **data diferente**; **conta não enviada** (família sem razão, não é divergência). Cada débito dos razões, dentro do período do relatório, sem item no relatório: **débito sem pagamento no relatório** (ajustes).
-5. Para pagamento sem débito e conta trocada, aponta o crédito sem par (da conciliação débito × crédito) de mesmo valor na família esperada: o mais antigo até a data do pagamento ou, senão, o primeiro posterior.
+2. Lê os débitos (recolhimentos) de todos os razões e concilia cada conta (débito × crédito).
+3. **Conta certa** de cada item, pelo campo Imposto: a conta de mesmo nome ("IRRF A RECOLHER" = conta IRRF A RECOLHER; "INSS A RECOLHER" = INSS); "IRRF/COFINS/CSLL/PIS A RECOLHER" = COSIRF agregado, que aceita também as contas COSIRF de um tributo só; "ISS - PMx" = conta de ISS.
+4. Cada item: **OK**; **pagamento sem débito nos razões**; **recolhimento na conta errada** (só o débito está noutra conta); **retenção e recolhimento na conta errada** (o débito está pareado com a retenção na mesma conta errada: o saldo não muda, mas o imposto está mal classificado); **valor diferente**; **data diferente**; **conta não enviada**. Débito dos razões, dentro do período, sem item no relatório e que não é ajuste: **débito sem pagamento no relatório**.
+5. **Ajustes entre contas**: mesmo nº de lançamento com débito numa conta e crédito de mesmo valor noutra, fora do relatório (ex.: "AJUSTE LANÇAMENTO CONTA INDEVIDA"). O crédito tira o valor da conta de origem; o débito o aplica na de destino.
+6. **Reclassificações pendentes**: cada recolhimento na conta errada deixa o valor "estacionado" nela, com destino na conta certa. Os ajustes, em ordem cronológica, levam primeiro o que está estacionado com destino à sua conta; um ajuste que leva tudo o que está estacionado numa conta (em bloco) carrega também os outros destinos, que seguem estacionados na nova conta. O que sobra estacionado é a reclassificação pendente (com o lançamento sugerido e os recolhimentos que nenhum ajuste cita pelo nº); o que um ajuste leva além disso é ajuste de outra natureza e fica nas contas.
+7. **Situação corrigida**: cada conta é conciliada de novo como se as reclassificações estivessem feitas (recolhimentos e pares na conta certa, sem a parte dos ajustes que só desfaz trocas). Mostra o saldo anterior × débitos sem crédito anterior (uma diferença igual a ajuste de outra natureza na conta é dada como coberta) e as retenções a recolher.
+8. **Conclusões** em texto, na tela e no XLSX.
 
-XLSX `Conciliacao_Pagamentos_x_Razao_<exercício>.xlsx` com as abas Resumo, Divergências e Todos.
+XLSX `Conciliacao_Pagamentos_x_Razao_<exercício>.xlsx` com as abas Conclusões, Resumo, Ajustes entre contas, Reclassificações, Situação corrigida, A recolher, Divergências e Todos.
 
 Endereços antigos (`app.html#app=debcred` e `#app=cosirf`) abrem a Conciliação de Impostos na aba correspondente.
