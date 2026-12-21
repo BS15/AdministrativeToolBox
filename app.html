@@ -92,6 +92,10 @@
     .conc-falta { background: #f8d7da; color: #721c24; }
     .conc-tr-ok td { background: #f3fbf5; }
     .conc-tr-falta td { background: #fdf1f2; }
+    .conc-tr-sa td { background: #eaf2fd; }
+    .conc-kpis .conc-k-sa span { color: #1f5fa8; }
+    .conc-tag-sa { display: inline-block; padding: 0 0.4rem; border-radius: 4px; background: #1f5fa8; color: #fff; font-size: 0.72rem; white-space: nowrap; }
+    .conc-tag-falta { display: inline-block; padding: 0 0.4rem; border-radius: 4px; background: #b02a37; color: #fff; font-size: 0.72rem; white-space: nowrap; }
     .conc-total td { font-weight: 700; background: #f5f7fa; }
     .conc-so-pend tr.conc-linha-ok { display: none; }
     .conc-check { display: inline-flex; align-items: center; gap: 0.4rem; margin: 0 0 0.3rem; }
@@ -4133,34 +4137,74 @@ function dcConciliarConta(conta) {
   semPar.sort(ord);
   pares.sort((a, b) => ord(a.d.data <= a.c.data ? a.d : a.c, b.d.data <= b.c.data ? b.d : b.c));
 
+  // Débitos que compõem o saldo anterior: os débitos sem crédito anterior, em
+  // ordem cronológica, enquanto couberem no saldo anterior (o mais antigo é
+  // quitado primeiro). Um débito que não cabe fica como "sem crédito" e a
+  // conferência segue com os seguintes.
+  let restoSaldo = Math.max(conta.saldoAnterior || 0, 0);
+  semPar.forEach(l => {
+    l.saldoAnt = false;
+    if (l.tipo === 'D' && l.valor <= restoSaldo) { l.saldoAnt = true; restoSaldo -= l.valor; }
+  });
+
   const soma = (lista, t) => lista.filter(l => l.tipo === t).reduce((s, l) => s + l.valor, 0);
   const somaDeb = soma(conta.lancamentos, 'D');
   const somaCred = soma(conta.lancamentos, 'C');
+  const doSaldo = semPar.filter(l => l.saldoAnt);
+  const foraSaldo = semPar.filter(l => l.tipo === 'D' && !l.saldoAnt);
   return {
     ...conta, pares, semPar,
     somaDeb, somaCred,
     semParDeb: soma(semPar, 'D'), semParCred: soma(semPar, 'C'),
+    qtdSaldoAnt: doSaldo.length, somaSaldoAnt: soma(doSaldo, 'D'),
+    qtdForaSaldo: foraSaldo.length, somaForaSaldo: soma(foraSaldo, 'D'),
+    saldoNaoRecolhido: restoSaldo,
     qtdDeb: conta.lancamentos.filter(l => l.tipo === 'D').length,
     qtdCred: conta.lancamentos.filter(l => l.tipo === 'C').length,
   };
 }
 
-// Saldo anterior × débitos sem crédito anterior: os débitos sem par são, em
-// regra, recolhimentos de retenções do exercício anterior, então devem somar o
-// saldo anterior. A diferença aponta ajustes, lançamentos indevidos etc.
-function dcDifSaldoAnterior(r) {
-  return r.semParDeb - (r.saldoAnterior || 0);
+// Saldo anterior: os débitos sem crédito anterior são, em regra, recolhimentos
+// de retenções do exercício anterior. dcConciliarConta marca (saldoAnt) os que
+// cabem no saldo anterior; o que sobra de saldo não foi recolhido no período, e
+// os débitos que não cabem são apontados como sem crédito.
+function dcSituacao(l) {
+  if (l.tipo === 'C') return 'Crédito sem débito (não recolhido)';
+  return l.saldoAnt ? 'Débito do saldo anterior' : 'Débito sem crédito';
 }
 
+function dcTagSituacao(l) {
+  return l.saldoAnt ? '<span class="conc-tag-sa">saldo anterior</span>' : '<span class="conc-tag-falta">' + (l.tipo === 'D' ? 'sem crédito' : 'não recolhido') + '</span>';
+}
+
+function dcClasseSemPar(l) {
+  return l.saldoAnt ? 'conc-tr-sa' : 'conc-tr-falta';
+}
+
+function dcStatusSaldo(r) {
+  return !r.saldoNaoRecolhido && !r.qtdForaSaldo ? '✔ fecha' : '✖ confira';
+}
+
+function dcCelulasSaldo(r) {
+  return `<td class="num">${r.saldoAnterior == null ? '—' : concFmt(r.saldoAnterior)}</td>
+    <td class="num">${r.qtdSaldoAnt}</td><td class="num">${concFmt(r.somaSaldoAnt)}</td>
+    <td class="num"><b>${concFmt(r.saldoNaoRecolhido)}</b></td>
+    <td class="num">${r.qtdForaSaldo}</td><td class="num"><b>${concFmt(r.somaForaSaldo)}</b></td>
+    <td style="white-space:nowrap">${dcStatusSaldo(r)}</td>`;
+}
+
+const DC_CAB_SALDO = `<th class="num">Saldo anterior</th><th class="num">Débitos do saldo anterior</th><th class="num">Σ débitos do saldo anterior</th>
+  <th class="num">Saldo não recolhido</th><th class="num">Débitos sem crédito</th><th class="num">Σ débitos sem crédito</th><th></th>`;
+
+const DC_NOTA_SALDO = `Crédito = retenção lançada; débito = recolhimento. Os débitos sem crédito anterior de mesmo valor são atribuídos ao saldo anterior em ordem cronológica, enquanto couberem nele (em regra, recolhimentos de janeiro; as retenções de restos a pagar, pagos em janeiro, entram no recolhimento da competência de janeiro). Ficam destacados em azul na lista abaixo. <b>Saldo não recolhido</b> é a parte do saldo anterior sem recolhimento no período; <b>débitos sem crédito</b> são os que não cabem no saldo anterior (ajustes, lançamentos indevidos, retenções lançadas noutra conta). Para saber exatamente quais débitos quitam o saldo, é preciso o razão do exercício anterior.`;
+
 function dcLinhaSaldoAnterior(r) {
-  const qtd = r.semPar.filter(l => l.tipo === 'D').length;
-  const dif = dcDifSaldoAnterior(r);
+  const ok = !r.saldoNaoRecolhido && !r.qtdForaSaldo;
   return `<h3>Saldo anterior × débitos sem crédito anterior</h3>
-    <table class="conc-table"><thead><tr><th class="num">Saldo anterior</th><th class="num">Débitos sem crédito anterior</th><th class="num">Σ débitos sem crédito anterior</th><th class="num">Diferença</th><th></th></tr></thead><tbody>
-      <tr class="${dif ? 'conc-tr-falta' : 'conc-tr-ok'}"><td class="num">${r.saldoAnterior == null ? '—' : concFmt(r.saldoAnterior)}</td>
-        <td class="num">${qtd}</td><td class="num">${concFmt(r.semParDeb)}</td><td class="num"><b>${concFmt(dif)}</b></td>
-        <td>${dif === 0 ? '✔ fecha' : dif > 0 ? '✖ débitos a mais: há débitos sem crédito que não quitam o saldo anterior' : '✖ débitos a menos: parte do saldo anterior não foi recolhida no período'}</td></tr>
-    </tbody></table>`;
+    <table class="conc-table"><thead><tr>${DC_CAB_SALDO}</tr></thead><tbody>
+      <tr class="${ok ? 'conc-tr-ok' : 'conc-tr-falta'}">${dcCelulasSaldo(r)}</tr>
+    </tbody></table>
+    <p class="conc-sub">${DC_NOTA_SALDO}</p>`;
 }
 
 function dcRender(contas) {
@@ -4168,15 +4212,15 @@ function dcRender(contas) {
   contas.forEach(r => {
     const titulo = [r.numero, r.descricao].filter(Boolean).join(' · ') || 'Razão';
     const totOk = (r.totalDeb == null || r.totalDeb === r.somaDeb) && (r.totalCred == null || r.totalCred === r.somaCred);
-    const pendD = r.semPar.filter(l => l.tipo === 'D').length;
-    const pendC = r.semPar.length - pendD;
+    const pendC = r.semPar.filter(l => l.tipo === 'C').length;
 
     html += `<div class="card"><h2>${concEsc(titulo)}</h2>
       <div class="conc-kpis">
         <div><span>${r.qtdDeb}</span>débitos</div>
         <div><span>${r.qtdCred}</span>créditos</div>
         <div class="conc-k-ok"><span>${r.pares.length}</span>pares débito × crédito</div>
-        <div class="${pendD ? 'conc-k-falta' : 'conc-k-ok'}"><span>${pendD}</span>débitos sem crédito</div>
+        <div class="conc-k-sa"><span>${r.qtdSaldoAnt}</span>débitos do saldo anterior</div>
+        <div class="${r.qtdForaSaldo ? 'conc-k-falta' : 'conc-k-ok'}"><span>${r.qtdForaSaldo}</span>débitos sem crédito</div>
         <div class="${pendC ? 'conc-k-falta' : 'conc-k-ok'}"><span>${pendC}</span>créditos sem débito</div>
       </div>
       <table class="conc-table"><thead><tr><th></th><th class="num">Débito</th><th class="num">Crédito</th><th class="num">Crédito − débito</th></tr></thead><tbody>
@@ -4188,9 +4232,9 @@ function dcRender(contas) {
       <p class="conc-sub">Os pares se anulam, então crédito − débito dos lançamentos sem par é igual ao do período inteiro.</p>
 
       <h3>Lançamentos sem par (${r.semPar.length})</h3>
-      ${r.semPar.length ? `<table class="conc-table"><thead><tr><th>Data</th><th>Nº do lançamento</th><th>Registro contábil</th><th>D/C</th><th class="num">Valor</th><th>Histórico</th></tr></thead><tbody>
-        ${r.semPar.map(l => `<tr class="conc-tr-falta"><td>${concDataBR(l.data)}</td><td><b>${concEsc(l.lanc)}</b></td><td>${concEsc(l.reg)}</td>
-          <td>${l.tipo === 'D' ? 'Débito' : 'Crédito'}</td><td class="num"><b>${concFmt(l.valor)}</b></td>
+      ${r.semPar.length ? `<table class="conc-table"><thead><tr><th>Data</th><th>Nº do lançamento</th><th>Registro contábil</th><th>D/C</th><th>Situação</th><th class="num">Valor</th><th>Histórico</th></tr></thead><tbody>
+        ${r.semPar.map(l => `<tr class="${dcClasseSemPar(l)}"><td>${concDataBR(l.data)}</td><td><b>${concEsc(l.lanc)}</b></td><td>${concEsc(l.reg)}</td>
+          <td>${l.tipo === 'D' ? 'Débito' : 'Crédito'}</td><td>${dcTagSituacao(l)}</td><td class="num"><b>${concFmt(l.valor)}</b></td>
           <td class="conc-hist">${concEsc(l.hist)}</td></tr>`).join('')}
       </tbody></table>` : '<p class="conc-sub">Nenhum: todo débito tem um crédito de mesmo valor e vice-versa.</p>'}
 
@@ -4213,16 +4257,17 @@ function dcExportar() {
 
   const resumo = [['Conta', 'Descrição', 'Débitos', 'Créditos', 'Pares', 'Débitos sem par', 'Créditos sem par',
     'Σ débitos', 'Σ créditos', 'Σ débitos sem par', 'Σ créditos sem par', 'Totais do relatório (D)', 'Totais do relatório (C)',
-    'Saldo anterior', 'Diferença: Σ débitos sem crédito anterior − saldo anterior']];
+    'Saldo anterior', 'Débitos do saldo anterior', 'Σ débitos do saldo anterior', 'Saldo anterior não recolhido',
+    'Débitos sem crédito (fora do saldo)', 'Σ débitos sem crédito (fora do saldo)']];
   contas.forEach(r => resumo.push([r.numero, r.descricao, r.qtdDeb, r.qtdCred, r.pares.length,
     r.semPar.filter(l => l.tipo === 'D').length, r.semPar.filter(l => l.tipo === 'C').length,
     v(r.somaDeb), v(r.somaCred), v(r.semParDeb), v(r.semParCred), v(r.totalDeb), v(r.totalCred),
-    v(r.saldoAnterior), v(dcDifSaldoAnterior(r))]));
+    v(r.saldoAnterior), r.qtdSaldoAnt, v(r.somaSaldoAnt), v(r.saldoNaoRecolhido), r.qtdForaSaldo, v(r.somaForaSaldo)]));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(resumo), 'Resumo');
 
-  const sp = [['Conta', 'Data', 'Nº do lançamento', 'Registro contábil', 'D/C', 'Valor', 'Histórico']];
+  const sp = [['Conta', 'Data', 'Nº do lançamento', 'Registro contábil', 'D/C', 'Situação', 'Valor', 'Histórico']];
   contas.forEach(r => r.semPar.forEach(l => sp.push([r.numero, concDataBR(l.data), l.lanc, l.reg,
-    l.tipo === 'D' ? 'Débito' : 'Crédito', v(l.valor), l.hist])));
+    l.tipo === 'D' ? 'Débito' : 'Crédito', dcSituacao(l), v(l.valor), l.hist])));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sp), 'Sem par');
 
   const pr = [['Conta', 'Valor', 'Data débito', 'Lançamento débito', 'Registro débito', 'Data crédito', 'Lançamento crédito', 'Registro crédito', 'Dias entre']];
@@ -4299,9 +4344,12 @@ function csConciliar(contas) {
   semPar.sort(ord);
 
   const soma = (lista, t) => lista.filter(l => l.tipo === t).reduce((s, l) => s + l.valor, 0);
-  const resumo = contas.map(c => {
+  const resumo = contas.map((c, i) => {
     const sp = semPar.filter(l => l.conta === csRotuloConta(c));
+    const g = grupos[i];
     return {
+      qtdSaldoAnt: g.qtdSaldoAnt, somaSaldoAnt: g.somaSaldoAnt, saldoNaoRecolhido: g.saldoNaoRecolhido,
+      qtdForaSaldo: g.qtdForaSaldo, somaForaSaldo: g.somaForaSaldo,
       conta: csRotuloConta(c), slot: c.slot, saldoAnterior: c.saldoAnterior,
       qtdDeb: c.lancamentos.filter(l => l.tipo === 'D').length,
       qtdCred: c.lancamentos.filter(l => l.tipo === 'C').length,
@@ -4323,7 +4371,8 @@ function csRender(res) {
       <div><span>${tot('qtdDeb')}</span>débitos</div>
       <div><span>${tot('qtdCred')}</span>créditos</div>
       <div class="conc-k-ok"><span>${res.pares.length}</span>pares débito × crédito</div>
-      <div class="${pendD ? 'conc-k-falta' : 'conc-k-ok'}"><span>${pendD}</span>débitos sem crédito</div>
+      <div class="conc-k-sa"><span>${tot('qtdSaldoAnt')}</span>débitos do saldo anterior</div>
+      <div class="${tot('qtdForaSaldo') ? 'conc-k-falta' : 'conc-k-ok'}"><span>${tot('qtdForaSaldo')}</span>débitos sem crédito</div>
       <div class="${pendC ? 'conc-k-falta' : 'conc-k-ok'}"><span>${pendC}</span>créditos sem débito</div>
     </div>
     <table class="conc-table"><thead><tr><th>Conta</th><th class="num">Débitos</th><th class="num">Créditos</th><th class="num">Σ débitos</th><th class="num">Σ créditos</th>
@@ -4351,24 +4400,16 @@ function csRender(res) {
   // saldo anterior. A diferença aponta débitos que não são nem uma coisa nem
   // outra (ajustes, lançamentos indevidos, retenções lançadas noutra conta).
   html += `<div class="card"><h3>Saldo anterior × débitos sem crédito anterior</h3>
-    <table class="conc-table"><thead><tr><th>Conta</th><th class="num">Saldo anterior</th><th class="num">Débitos sem crédito anterior</th>
-      <th class="num">Σ débitos sem crédito anterior</th><th class="num">Diferença</th><th></th></tr></thead><tbody>
-      ${res.contas.map(r => {
-        const dif = r.somaSemParDeb - (r.saldoAnterior || 0);
-        return `<tr class="${dif ? 'conc-tr-falta' : 'conc-tr-ok'}"><td>${concEsc(r.conta)}</td>
-          <td class="num">${r.saldoAnterior == null ? '—' : concFmt(r.saldoAnterior)}</td>
-          <td class="num">${r.semParDeb}</td><td class="num">${concFmt(r.somaSemParDeb)}</td>
-          <td class="num"><b>${concFmt(dif)}</b></td>
-          <td>${dif === 0 ? '✔ fecha' : dif > 0 ? '✖ débitos a mais: há débitos sem crédito que não quitam o saldo anterior' : '✖ débitos a menos: parte do saldo anterior não foi recolhida no período'}</td></tr>`;
-      }).join('')}
+    <table class="conc-table"><thead><tr><th>Conta</th>${DC_CAB_SALDO}</tr></thead><tbody>
+      ${res.contas.map(r => `<tr class="${!r.saldoNaoRecolhido && !r.qtdForaSaldo ? 'conc-tr-ok' : 'conc-tr-falta'}"><td>${concEsc(r.conta)}</td>${dcCelulasSaldo(r)}</tr>`).join('')}
     </tbody></table>
-    <p class="conc-sub">Crédito = retenção lançada; débito = recolhimento. Os débitos sem crédito anterior de mesmo valor no período devem ser os recolhimentos das retenções que ficaram no saldo anterior (em regra, recolhidas em janeiro; as retenções de restos a pagar, pagos em janeiro, entram no recolhimento da competência de janeiro). Se a diferença não for zero, confira os débitos sem par da lista abaixo.</p>
+    <p class="conc-sub">${DC_NOTA_SALDO}</p>
   </div>`;
 
   html += `<div class="card"><h3>Lançamentos sem par (${res.semPar.length})</h3>
-    ${res.semPar.length ? `<table class="conc-table"><thead><tr><th>Conta</th><th>Data</th><th>Nº do lançamento</th><th>Registro contábil</th><th>D/C</th><th class="num">Valor</th><th>Histórico</th></tr></thead><tbody>
-      ${res.semPar.map(l => `<tr class="conc-tr-falta"><td>${concEsc(l.conta)}</td><td>${concDataBR(l.data)}</td><td><b>${concEsc(l.lanc)}</b></td><td>${concEsc(l.reg)}</td>
-        <td>${l.tipo === 'D' ? 'Débito' : 'Crédito'}</td><td class="num"><b>${concFmt(l.valor)}</b></td>
+    ${res.semPar.length ? `<table class="conc-table"><thead><tr><th>Conta</th><th>Data</th><th>Nº do lançamento</th><th>Registro contábil</th><th>D/C</th><th>Situação</th><th class="num">Valor</th><th>Histórico</th></tr></thead><tbody>
+      ${res.semPar.map(l => `<tr class="${dcClasseSemPar(l)}"><td>${concEsc(l.conta)}</td><td>${concDataBR(l.data)}</td><td><b>${concEsc(l.lanc)}</b></td><td>${concEsc(l.reg)}</td>
+        <td>${l.tipo === 'D' ? 'Débito' : 'Crédito'}</td><td>${dcTagSituacao(l)}</td><td class="num"><b>${concFmt(l.valor)}</b></td>
         <td class="conc-hist">${concEsc(l.hist)}</td></tr>`).join('')}
     </tbody></table>` : '<p class="conc-sub">Nenhum: todo débito tem um crédito de mesmo valor e vice-versa.</p>'}
 
@@ -4394,12 +4435,13 @@ function csExportar() {
     v(r.somaSemParDeb), v(r.somaSemParCred), v(r.totalDeb), v(r.totalCred), v(r.saldoAnterior)]));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(resumo), 'Resumo');
 
-  const sa = [['Conta', 'Saldo anterior', 'Débitos sem crédito anterior', 'Σ débitos sem crédito anterior', 'Diferença']];
-  res.contas.forEach(r => sa.push([r.conta, v(r.saldoAnterior), r.semParDeb, v(r.somaSemParDeb), v(r.somaSemParDeb - (r.saldoAnterior || 0))]));
+  const sa = [['Conta', 'Saldo anterior', 'Débitos do saldo anterior', 'Σ débitos do saldo anterior', 'Saldo anterior não recolhido',
+    'Débitos sem crédito (fora do saldo)', 'Σ débitos sem crédito (fora do saldo)']];
+  res.contas.forEach(r => sa.push([r.conta, v(r.saldoAnterior), r.qtdSaldoAnt, v(r.somaSaldoAnt), v(r.saldoNaoRecolhido), r.qtdForaSaldo, v(r.somaForaSaldo)]));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sa), 'Saldo anterior');
 
-  const sp = [['Conta', 'Data', 'Nº do lançamento', 'Registro contábil', 'D/C', 'Valor', 'Histórico']];
-  res.semPar.forEach(l => sp.push([l.conta, concDataBR(l.data), l.lanc, l.reg, l.tipo === 'D' ? 'Débito' : 'Crédito', v(l.valor), l.hist]));
+  const sp = [['Conta', 'Data', 'Nº do lançamento', 'Registro contábil', 'D/C', 'Situação', 'Valor', 'Histórico']];
+  res.semPar.forEach(l => sp.push([l.conta, concDataBR(l.data), l.lanc, l.reg, l.tipo === 'D' ? 'Débito' : 'Crédito', dcSituacao(l), v(l.valor), l.hist]));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sp), 'Sem par');
 
   const pr = [['Conta', 'Valor', 'Data débito', 'Lançamento débito', 'Registro débito',
