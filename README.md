@@ -77,4 +77,18 @@ Selecione de uma vez os razões das 5 contas de retenções federais (4 por trib
 
 Resumo único das 5 contas, quadro do saldo anterior por conta e lista única dos lançamentos sem par, com a conta de cada um. XLSX nomeado com o tributo e o exercício (ex.: `Conciliacao_COSIRF_2026.xlsx`, ou `Conciliacao_2.1.2.1.01.01.008_COSIRF_-_PIS_A_RECOLHER_2026.xlsx` com uma conta só), com as abas Resumo, Saldo anterior, Sem par e Pares. Pode rodar com menos de 5 arquivos; a mesma conta em dois arquivos dá erro.
 
+### Aba "Pagamentos × Razão"
+
+Entradas: o **relatório de pagamentos** do SISCAC (`.csv`: blocos "Pago - dd/mm/aaaa" com Tipo da Guia, Nº da Guia e Valor, e itens com Nº Processo, Credor, Imposto, Nota Empenho, Nº Lançamento, Data e Valor) e os **razões** das contas de impostos a recolher (vários de uma vez).
+
+Algoritmo determinístico, chave = **nº do lançamento**:
+
+1. Lê as guias e os itens com Imposto preenchido; confere se a soma dos itens dá o valor da guia.
+2. Lê os débitos (recolhimentos) de todos os razões.
+3. Família do imposto/conta: INSS, ISS (qualquer "ISS - PMx") ou COSIRF (IRRF/CSLL/COFINS/PIS, agregada ou individuais).
+4. Cada item: **OK** (débito com mesmo nº, família, valor e data); **pagamento sem débito nos razões** (recolhimento lançado em outra conta); **conta trocada** (débito em conta de outra família, ex.: ISS no COSIRF); **valor diferente**; **data diferente**; **conta não enviada** (família sem razão, não é divergência). Cada débito dos razões, dentro do período do relatório, sem item no relatório: **débito sem pagamento no relatório** (ajustes).
+5. Para pagamento sem débito e conta trocada, aponta o crédito sem par (da conciliação débito × crédito) de mesmo valor na família esperada: o mais antigo até a data do pagamento ou, senão, o primeiro posterior.
+
+XLSX `Conciliacao_Pagamentos_x_Razao_<exercício>.xlsx` com as abas Resumo, Divergências e Todos.
+
 Endereços antigos (`app.html#app=debcred` e `#app=cosirf`) abrem a Conciliação de Impostos na aba correspondente.

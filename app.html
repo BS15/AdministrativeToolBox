@@ -416,15 +416,17 @@
 <div id="panel-impostos" class="panel">
   <div class="card imp-intro">
     <h2>Conciliação de Impostos</h2>
-    <p>Confere as contas de impostos retidos a recolher no razão contábil (.csv). Em cada conta, o <b>crédito</b> é a retenção lançada e o <b>débito</b> é o recolhimento (DARF/GPS/guia). As regras são as mesmas nas duas abas:</p>
+    <p>Confere as contas de impostos retidos a recolher no razão contábil (.csv). Em cada conta, o <b>crédito</b> é a retenção lançada e o <b>débito</b> é o recolhimento (DARF/GPS/guia). Nas abas <b>Por conta</b> e <b>COSIRF</b> as regras são as mesmas:</p>
     <ul>
       <li><b>Débito × crédito:</b> cada débito quita um, e só um, crédito de mesmo valor lançado <b>antes</b> dele (data anterior ou, no mesmo dia, nº de lançamento menor), começando pelo mais antigo em aberto.</li>
       <li><b>Sem par:</b> débito sem crédito anterior (em regra, recolhimento de retenção do exercício anterior) e crédito não recolhido (em regra, retenções do fim do período) são listados um a um, com nº do lançamento, registro contábil e valor.</li>
       <li><b>Saldo anterior:</b> os débitos sem crédito anterior devem somar o saldo anterior da conta (retenções do exercício anterior ainda não recolhidas, incluídas as de restos a pagar). A diferença aparece em destaque.</li>
     </ul>
+    <p>A aba <b>Pagamentos × Razão</b> cruza o relatório de pagamentos do SISCAC com os débitos dos razões pelo nº do lançamento, para achar recolhimentos lançados em conta errada, ajustes e contas trocadas.</p>
     <div class="imp-subtabs">
       <button class="imp-sub-btn active" data-sub="geral" onclick="impSubTab('geral')">Por conta (INSS, ISS…)</button>
       <button class="imp-sub-btn" data-sub="cosirf" onclick="impSubTab('cosirf')">COSIRF · federais retidos</button>
+      <button class="imp-sub-btn" data-sub="pagrazao" onclick="impSubTab('pagrazao')">Pagamentos × Razão</button>
     </div>
   </div>
 
@@ -455,6 +457,22 @@
   </div>
 
   <div id="cs-result"></div>
+  </div>
+
+  <div id="imp-sub-pagrazao" class="imp-sub">
+  <div class="card">
+    <h2>Pagamentos × Razão</h2>
+    <label>Relatório de pagamentos (.csv exportado do SISCAC)</label>
+    <input type="file" id="pr-pag-file" accept=".csv,.txt" />
+    <label>Razões das contas de impostos a recolher (.csv): selecione todos de uma vez (COSIRF, ISS, INSS…)</label>
+    <input type="file" id="pr-razoes" accept=".csv,.txt" multiple />
+    <label>Cruza cada item de imposto do relatório de pagamentos com o débito do razão pelo <b>nº do lançamento</b> e aponta: pagamento sem débito nos razões (recolhimento lançado em outra conta), débito sem pagamento no relatório (ajustes), conta trocada (ex.: ISS debitado no COSIRF), valor ou data diferente e guia cuja soma dos itens não bate. Para cada pagamento sem débito, indica o crédito sem par que ele quitaria.</label>
+    <button class="run-btn" id="pr-btn" onclick="runPagRazao()">Cruzar pagamentos e razões</button>
+    <div id="pr-status" class="status-box"></div>
+    <div id="pr-download"></div>
+  </div>
+
+  <div id="pr-result"></div>
   </div>
 </div>
 
@@ -528,7 +546,7 @@ function initializeAppFromHash() {
   const appName = APP_NAMES.includes(requested) ? requested : 'siscac';
   const btn = document.querySelector(`.tab-btn[onclick*="'${appName}'"]`);
   switchTab(appName, btn, { skipHash: true });
-  if (appName === 'impostos' && ['geral', 'cosirf'].includes(sub)) impSubTab(sub);
+  if (appName === 'impostos' && ['geral', 'cosirf', 'pagrazao'].includes(sub)) impSubTab(sub);
   applyStandaloneLayout(appName);
 }
 
@@ -4542,6 +4560,234 @@ async function runCosirf() {
     console.error(e);
     document.getElementById('cs-result').innerHTML = '';
     setStatus('cs', 'error', 'Erro: ' + e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+</script>
+<script>
+// ═══════════════════════════════════════════════════════════════════════════
+// Conciliação de Impostos · aba "Pagamentos × Razão"
+//
+// Cruza o relatório de pagamentos do SISCAC (guias pagas, com os itens de
+// imposto: processo, credor, imposto, NE, nº do lançamento, data, valor) com os
+// débitos (recolhimentos) dos razões das contas de impostos a recolher. A chave
+// é o nº do lançamento. Classificação determinística de cada item e de cada
+// débito; para pagamentos sem débito, procura o crédito sem par (da conciliação
+// débito × crédito) de mesmo valor na família de contas esperada.
+// Reaproveita dcLerRazao, dcConciliarConta e os auxiliares conc*. Centavos.
+// ═══════════════════════════════════════════════════════════════════════════
+
+let prUltimoResultado = null;
+
+const PR_SIT = {
+  ok: 'OK',
+  semDebito: 'Pagamento sem débito nos razões',
+  semRazao: 'Conta não enviada',
+  contaTrocada: 'Conta trocada',
+  valor: 'Valor diferente',
+  data: 'Data diferente',
+  semPagamento: 'Débito sem pagamento no relatório',
+  guia: 'Guia com soma diferente',
+};
+const PR_DIVERGENCIAS = ['semDebito', 'contaTrocada', 'valor', 'data', 'semPagamento', 'guia'];
+
+// Família da conta/imposto: INSS, ISS ou COSIRF (IRRF/CSLL/COFINS/PIS).
+function prFamilia(texto) {
+  const n = concNorm(texto);
+  if (/\bINSS\b/.test(n)) return 'INSS';
+  if (/\bISS\b/.test(n)) return 'ISS';
+  if (/\b(IRRF|CSLL|COFINS|PIS|COSIRF)\b/.test(n)) return 'COSIRF';
+  return n || '?';
+}
+
+function prLerPagamentos(text) {
+  const rows = concParseCsv(text, concDetectarSeparador(text));
+  // Valor da primeira célula preenchida depois do rótulo (regex sobre o texto normalizado).
+  const depois = (r, rotulo) => {
+    const i = r.findIndex(c => rotulo.test(concNorm(c)));
+    if (i < 0) return '';
+    const v = r.slice(i + 1).map(c => String(c).trim()).find(Boolean);
+    return v && !v.endsWith(':') ? v : '';
+  };
+  const guias = [];
+  let g = null, col = null;
+  rows.forEach((r, idx) => {
+    const c0 = String(r[0] || '').trim();
+    if (/^PAGO\s*-/.test(concNorm(c0))) {
+      g = { data: concData(c0.replace(/^[^-]*-\s*/, '')), tipo: '', numero: '', valor: null, itens: [], linha: idx + 1 };
+      guias.push(g); col = null; return;
+    }
+    if (!g) return;
+    const n0 = concNorm(c0);
+    if (n0.startsWith('TIPO DA GUIA')) { g.tipo = depois(r, /^TIPO DA GUIA/); g.numero = depois(r, /^N\S* DA GUIA/); return; }
+    if (n0.startsWith('NOTA FISCAL')) { g.valor = concCentavos(depois(r, /^VALOR/)); return; }
+    if (/^N\S* PROCESSO/.test(n0)) {
+      const cab = r.map(concNorm);
+      const f = t => cab.findIndex(x => x.startsWith(t));
+      col = { proc: 0, credor: f('CREDOR'), imp: f('IMPOSTO'), ne: f('NOTA EMPENHO'), lanc: cab.findIndex(x => x.includes('LANCAMENTO')), data: f('DATA'), valor: f('VALOR') };
+      return;
+    }
+    if (col && /^\d{4}PG\d+/i.test(c0)) {
+      g.itens.push({
+        proc: c0, credor: String(r[col.credor] || '').trim(), imposto: String(r[col.imp] || '').trim(),
+        ne: String(r[col.ne] || '').trim(), lanc: String(r[col.lanc] || '').trim(),
+        data: concData(r[col.data]), valor: concCentavos(r[col.valor]), guia: g,
+      });
+    }
+  });
+  if (!guias.length) throw new Error('Relatório de pagamentos: não encontrei blocos "Pago - dd/mm/aaaa".');
+  return guias;
+}
+
+function prCruzar(guias, contas) {
+  const debitos = new Map();
+  const familiasEnviadas = new Set();
+  const creditosSemPar = [];
+  contas.forEach(c => {
+    const fam = prFamilia(c.descricao);
+    familiasEnviadas.add(fam);
+    const rotulo = [c.numero, c.descricao].filter(Boolean).join(' · ');
+    c.lancamentos.forEach(l => { if (l.tipo === 'D') debitos.set(l.lanc, { ...l, conta: rotulo, familia: fam }); });
+    dcConciliarConta(c).semPar.forEach(l => { if (l.tipo === 'C') creditosSemPar.push({ ...l, conta: rotulo, familia: fam, usado: false }); });
+  });
+  creditosSemPar.sort((a, b) => a.data.localeCompare(b.data) || dcChaveLanc(a).localeCompare(dcChaveLanc(b)));
+
+  const itensImposto = guias.flatMap(g => g.itens.filter(i => i.imposto));
+  const datas = guias.map(g => g.data).filter(Boolean).sort();
+  const periodo = { ini: datas[0], fim: datas[datas.length - 1] };
+
+  const linhas = [];
+  const noRelatorio = new Set();
+  itensImposto.forEach(i => {
+    noRelatorio.add(i.lanc);
+    const fam = prFamilia(i.imposto);
+    const d = debitos.get(i.lanc);
+    let sit;
+    if (!d) sit = familiasEnviadas.has(fam) ? 'semDebito' : 'semRazao';
+    else if (d.familia !== fam) sit = 'contaTrocada';
+    else if (d.valor !== i.valor) sit = 'valor';
+    else if (d.data !== i.data) sit = 'data';
+    else sit = 'ok';
+    const linha = { sit, lanc: i.lanc, dataPag: i.data, guia: `${i.guia.tipo} ${i.guia.numero}`.trim(), imposto: i.imposto,
+      credor: i.credor, proc: i.proc, ne: i.ne, valorPag: i.valor, conta: d ? d.conta : '', valorRazao: d ? d.valor : null,
+      dataRazao: d ? d.data : null, registro: d ? d.reg : '', hist: d ? d.hist : '', credito: null };
+    if (sit === 'semDebito' || sit === 'contaTrocada') {
+      // Crédito sem par de mesmo valor na família esperada: o mais antigo lançado
+      // até a data do pagamento; senão, o primeiro posterior (o pareamento
+      // cronológico pode ter "empurrado" a falta para um mês seguinte).
+      const cands = creditosSemPar.filter(x => !x.usado && x.familia === fam && x.valor === i.valor);
+      const c = cands.find(x => x.data <= i.data) || cands[0];
+      if (c) { c.usado = true; linha.credito = c; }
+    }
+    linhas.push(linha);
+  });
+  debitos.forEach(d => {
+    if (noRelatorio.has(d.lanc)) return;
+    if (periodo.ini && (d.data < periodo.ini || d.data > periodo.fim)) return;
+    linhas.push({ sit: 'semPagamento', lanc: d.lanc, dataPag: null, guia: '', imposto: '', credor: '', proc: '', ne: '',
+      valorPag: null, conta: d.conta, valorRazao: d.valor, dataRazao: d.data, registro: d.reg, hist: d.hist, credito: null });
+  });
+  guias.filter(g => g.itens.some(i => i.imposto)).forEach(g => {
+    const soma = g.itens.reduce((s, i) => s + i.valor, 0);
+    if (g.valor != null && soma !== g.valor) {
+      linhas.push({ sit: 'guia', lanc: '', dataPag: g.data, guia: `${g.tipo} ${g.numero}`.trim(), imposto: '', credor: `Σ itens ${concFmt(soma)} × valor da guia ${concFmt(g.valor)}`,
+        proc: '', ne: '', valorPag: g.valor, conta: '', valorRazao: soma, dataRazao: null, registro: '', hist: '', credito: null });
+    }
+  });
+  const ord = (a, b) => (a.dataPag || a.dataRazao || '').localeCompare(b.dataPag || b.dataRazao || '') || a.lanc.localeCompare(b.lanc);
+  linhas.sort(ord);
+  return { linhas, guias: guias.filter(g => g.itens.some(i => i.imposto)).length, itens: itensImposto.length, debitos: debitos.size, periodo,
+    familias: [...familiasEnviadas] };
+}
+
+function prResumo(res) {
+  const r = {};
+  Object.keys(PR_SIT).forEach(k => { r[k] = { qtd: 0, pag: 0, razao: 0 }; });
+  res.linhas.forEach(l => { const x = r[l.sit]; x.qtd++; x.pag += l.valorPag || 0; x.razao += l.valorRazao || 0; });
+  return r;
+}
+
+function prRender(res) {
+  const r = prResumo(res);
+  const div = res.linhas.filter(l => PR_DIVERGENCIAS.includes(l.sit));
+  const fmtD = d => d ? concDataBR(d) : '';
+  const fmtV = v => v == null ? '' : concFmt(v);
+  let html = `<div class="card"><h2>Resumo do cruzamento</h2>
+    <div class="conc-kpis">
+      <div><span>${res.guias}</span>guias de imposto</div>
+      <div><span>${res.itens}</span>itens de imposto</div>
+      <div class="conc-k-ok"><span>${r.ok.qtd}</span>ok</div>
+      <div class="${div.length ? 'conc-k-falta' : 'conc-k-ok'}"><span>${div.length}</span>divergências</div>
+      <div><span>${r.semRazao.qtd}</span>de contas não enviadas</div>
+    </div>
+    <table class="conc-table"><thead><tr><th>Situação</th><th class="num">Qtd</th><th class="num">Σ valor pago</th><th class="num">Σ valor no razão</th></tr></thead><tbody>
+      ${Object.keys(PR_SIT).filter(k => r[k].qtd).map(k => `<tr class="${k === 'ok' ? 'conc-tr-ok' : k === 'semRazao' ? '' : 'conc-tr-falta'}"><td>${PR_SIT[k]}</td>
+        <td class="num">${r[k].qtd}</td><td class="num">${concFmt(r[k].pag)}</td><td class="num">${concFmt(r[k].razao)}</td></tr>`).join('')}
+    </tbody></table>
+    <p class="conc-sub">Contas enviadas: ${res.familias.join(', ') || '—'}. Débitos dos razões fora do período do relatório (${fmtD(res.periodo.ini)} a ${fmtD(res.periodo.fim)}) não entram. "Conta não enviada" = item de imposto cuja conta não veio nos razões (não é divergência).</p>
+  </div>`;
+  html += `<div class="card"><h3>Divergências (${div.length})</h3>
+    ${div.length ? `<div style="overflow-x:auto"><table class="conc-table"><thead><tr><th>Situação</th><th>Nº lançamento</th><th>Data pagto</th><th>Guia</th><th>Imposto</th><th>Credor</th><th class="num">Valor pago</th>
+      <th>Conta no razão</th><th class="num">Valor no razão</th><th>Data no razão</th><th>Crédito sem par que quitaria</th></tr></thead><tbody>
+      ${div.map(l => `<tr class="conc-tr-falta"><td><span class="conc-tag-falta">${PR_SIT[l.sit]}</span></td><td><b>${concEsc(l.lanc)}</b></td><td>${fmtD(l.dataPag)}</td>
+        <td>${concEsc(l.guia)}</td><td>${concEsc(l.imposto)}</td><td class="conc-hist">${concEsc(l.credor || l.hist)}</td><td class="num">${fmtV(l.valorPag)}</td>
+        <td>${concEsc(l.conta)}</td><td class="num">${fmtV(l.valorRazao)}</td><td>${fmtD(l.dataRazao)}</td>
+        <td>${l.credito ? `${concEsc(l.credito.lanc)} de ${concDataBR(l.credito.data)} (${concEsc(l.credito.conta)})` : ''}</td></tr>`).join('')}
+    </tbody></table></div>` : '<p class="conc-sub">Nenhuma: todo item de imposto do relatório tem o débito correspondente no razão, e vice-versa.</p>'}
+  </div>`;
+  document.getElementById('pr-result').innerHTML = html;
+}
+
+function prExportar() {
+  const res = prUltimoResultado;
+  if (!res) return;
+  const v = c => c == null ? null : c / 100;
+  const wb = XLSX.utils.book_new();
+  const r = prResumo(res);
+  const resumo = [['Situação', 'Qtd', 'Σ valor pago', 'Σ valor no razão']];
+  Object.keys(PR_SIT).forEach(k => resumo.push([PR_SIT[k], r[k].qtd, v(r[k].pag), v(r[k].razao)]));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(resumo), 'Resumo');
+  const cab = ['Situação', 'Nº lançamento', 'Data pagto', 'Guia', 'Imposto', 'Credor', 'Processo', 'Nota empenho', 'Valor pago',
+    'Conta no razão', 'Valor no razão', 'Data no razão', 'Registro contábil', 'Histórico', 'Crédito sem par que quitaria', 'Data do crédito', 'Conta do crédito'];
+  const linha = l => [PR_SIT[l.sit], l.lanc, l.dataPag ? concDataBR(l.dataPag) : '', l.guia, l.imposto, l.credor, l.proc, l.ne, v(l.valorPag),
+    l.conta, v(l.valorRazao), l.dataRazao ? concDataBR(l.dataRazao) : '', l.registro, l.hist,
+    l.credito ? l.credito.lanc : '', l.credito ? concDataBR(l.credito.data) : '', l.credito ? l.credito.conta : ''];
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([cab, ...res.linhas.filter(l => PR_DIVERGENCIAS.includes(l.sit)).map(linha)]), 'Divergências');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([cab, ...res.linhas.map(linha)]), 'Todos');
+  const ano = res.periodo.ini ? (res.periodo.ini.slice(0, 4) === res.periodo.fim.slice(0, 4) ? res.periodo.ini.slice(0, 4) : res.periodo.ini.slice(0, 4) + '-' + res.periodo.fim.slice(0, 4)) : '';
+  XLSX.writeFile(wb, concNomeArquivo(['Conciliacao_Pagamentos_x_Razao', ano]));
+}
+
+async function runPagRazao() {
+  const btn = document.getElementById('pr-btn');
+  document.getElementById('pr-download').innerHTML = '';
+  const fPag = document.getElementById('pr-pag-file').files[0];
+  const fRaz = [...document.getElementById('pr-razoes').files];
+  if (!fPag || !fRaz.length) { setStatus('pr', 'error', 'Selecione o relatório de pagamentos e os razões (.csv).'); return; }
+  btn.disabled = true;
+  try {
+    setStatus('pr', 'info', 'Lendo o relatório e os razões...');
+    const guias = prLerPagamentos(concDecodificar(await fPag.arrayBuffer()));
+    const contas = [];
+    for (const f of fRaz) {
+      try { dcLerRazao(concDecodificar(await f.arrayBuffer())).forEach(c => contas.push(c)); }
+      catch (e) { throw new Error(`${f.name}: ${e.message}`); }
+    }
+    if (!contas.length) throw new Error('Nenhum lançamento encontrado nos razões.');
+    const res = prCruzar(guias, contas);
+    prUltimoResultado = res;
+    prRender(res);
+    const r = prResumo(res);
+    const nDiv = PR_DIVERGENCIAS.reduce((s, k) => s + r[k].qtd, 0);
+    setStatus('pr', nDiv ? 'info' : 'ok', `${res.itens} itens de imposto em ${res.guias} guias × ${res.debitos} débitos em ${contas.length} conta(s): ${r.ok.qtd} ok, ${nDiv} divergência(s).`);
+    if (typeof XLSX !== 'undefined') {
+      document.getElementById('pr-download').innerHTML = '<a href="#" class="download-link" onclick="prExportar(); return false;">⬇ Baixar resultado (.xlsx)</a>';
+    }
+  } catch (e) {
+    console.error(e);
+    document.getElementById('pr-result').innerHTML = '';
+    setStatus('pr', 'error', 'Erro: ' + e.message);
   } finally {
     btn.disabled = false;
   }
