@@ -63,11 +63,11 @@ Confere contas de impostos retidos a recolher no razão (`.csv`, mesmo formato d
 
 ### Aba "Por conta (INSS, ISS…)"
 
-Um razão com uma ou mais contas (ex.: INSS A RECOLHER). Um bloco por conta na tela; XLSX `conciliacao_impostos.xlsx` (Resumo, Sem par, Pares).
+Um razão com uma ou mais contas (ex.: INSS A RECOLHER). Um bloco por conta na tela; XLSX nomeado com a conta e o exercício (ex.: `Conciliacao_2.1.2.1.01.01.002_ISS_A_RECOLHER_2026.xlsx`), com as abas Resumo, Sem par e Pares.
 
 ### Aba "COSIRF · federais retidos"
 
-Um razão por conta, para as 5 contas de retenções federais: 4 por tributo (código individual) e 1 agregada (IN RFB 1.234, código único).
+Selecione de uma vez os razões das 5 contas de retenções federais (4 por tributo, código individual, e 1 agregada, IN RFB 1.234, código único). Cada arquivo é identificado pela descrição da conta no cabeçalho do razão ("Descrição:"), e a tela mostra qual arquivo caiu em qual conta. Conta que não é COSIRF é conciliada mesmo assim e apontada no aviso.
 
 - COSIRF - IRRF A RECOLHER
 - COSIRF - CSLL A RECOLHER
@@ -75,6 +75,6 @@ Um razão por conta, para as 5 contas de retenções federais: 4 por tributo (c�
 - COSIRF - PIS A RECOLHER
 - COSIRF - IRRF/COFINS/CSLL/PIS A RECOLHER (agregado)
 
-Resumo único das 5 contas, quadro do saldo anterior por conta e lista única dos lançamentos sem par, com a conta de cada um. XLSX `conciliacao_impostos_cosirf.xlsx` (Resumo, Saldo anterior, Sem par, Pares). Pode rodar com menos de 5 arquivos; a mesma conta em dois arquivos dá erro.
+Resumo único das 5 contas, quadro do saldo anterior por conta e lista única dos lançamentos sem par, com a conta de cada um. XLSX nomeado com o tributo e o exercício (ex.: `Conciliacao_COSIRF_2026.xlsx`, ou `Conciliacao_2.1.2.1.01.01.008_COSIRF_-_PIS_A_RECOLHER_2026.xlsx` com uma conta só), com as abas Resumo, Saldo anterior, Sem par e Pares. Pode rodar com menos de 5 arquivos; a mesma conta em dois arquivos dá erro.
 
 Endereços antigos (`app.html#app=debcred` e `#app=cosirf`) abrem a Conciliação de Impostos na aba correspondente.
