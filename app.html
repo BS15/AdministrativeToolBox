@@ -117,7 +117,7 @@
     .imp-sub { display: none; }
     .imp-sub.active { display: block; }
     .cs-arquivos { display: grid; grid-template-columns: max-content 1fr; gap: 0.35rem 0.8rem; align-items: center; margin: 0.6rem 0; }
-    .cs-arquivos label { margin: 0; }
+    .cs-arquivos div { font-size: 0.82rem; }
     .pix-code { font-family: ui-monospace, Consolas, monospace; font-size: 0.72rem; word-break: break-all; max-width: 520px; }
     .pix-copy { font-size: 0.72rem; padding: 0.15rem 0.5rem; cursor: pointer; border: 1px solid #ccd5e0; background: #fff; border-radius: 4px; }
   </style>
@@ -445,15 +445,10 @@
   <div id="imp-sub-cosirf" class="imp-sub">
   <div class="card">
     <h2>Conciliação de Impostos Federais Retidos (COSIRF)</h2>
-    <label>Razões (.csv exportados do sistema contábil), um por conta</label>
-    <div class="cs-arquivos">
-      <label for="cs-file-irrf">COSIRF - IRRF A RECOLHER</label><input type="file" id="cs-file-irrf" accept=".csv,.txt" />
-      <label for="cs-file-csll">COSIRF - CSLL A RECOLHER</label><input type="file" id="cs-file-csll" accept=".csv,.txt" />
-      <label for="cs-file-cofins">COSIRF - COFINS A RECOLHER</label><input type="file" id="cs-file-cofins" accept=".csv,.txt" />
-      <label for="cs-file-pis">COSIRF - PIS A RECOLHER</label><input type="file" id="cs-file-pis" accept=".csv,.txt" />
-      <label for="cs-file-agreg">COSIRF - IRRF/COFINS/CSLL/PIS A RECOLHER</label><input type="file" id="cs-file-agreg" accept=".csv,.txt" />
-    </div>
-    <label>As retenções federais ficam em 5 contas: 4 por tributo (código individual) e 1 agregada (IN RFB 1.234, código único para IRRF/CSLL/COFINS/PIS). Envie um razão por conta; cada conta é conciliada separadamente e o resultado sai num relatório e numa planilha só.</label>
+    <label>Razões (.csv exportados do sistema contábil): selecione os arquivos das contas COSIRF de uma vez</label>
+    <input type="file" id="cs-files" accept=".csv,.txt" multiple onchange="csIdentificarArquivos()" />
+    <div id="cs-arquivos" class="cs-arquivos"></div>
+    <label>As retenções federais ficam em 5 contas: 4 por tributo (código individual) e 1 agregada (IN RFB 1.234, código único para IRRF/CSLL/COFINS/PIS). Cada arquivo é identificado pela descrição da conta no cabeçalho do razão; cada conta é conciliada separadamente e o resultado sai num relatório e numa planilha só.</label>
     <button class="run-btn" id="cs-btn" onclick="runCosirf()">Conciliar impostos federais</button>
     <div id="cs-status" class="status-box"></div>
     <div id="cs-download"></div>
@@ -4275,7 +4270,11 @@ function dcExportar() {
     concDataBR(p.c.data), p.c.lanc, p.c.reg, p.dias])));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(pr), 'Pares');
 
-  XLSX.writeFile(wb, 'conciliacao_impostos.xlsx');
+  const ano = concExercicio(contas.flatMap(r => r.lancamentos));
+  const nome = contas.length === 1
+    ? concNomeArquivo(['Conciliacao', contas[0].numero, contas[0].descricao, ano])
+    : concNomeArquivo(['Conciliacao', contas.length + '_contas', ano]);
+  XLSX.writeFile(wb, nome);
 }
 
 async function runDebitoCredito() {
@@ -4331,6 +4330,61 @@ const CS_CONTAS = [
 
 let csUltimoResultado = null;
 
+// Identifica a conta COSIRF pela descrição do cabeçalho do razão ("Descrição:").
+// A agregada cita mais de um tributo (IRRF/COFINS/CSLL/PIS).
+function csIdentificarConta(descricao) {
+  const d = concNorm(descricao);
+  const achados = ['IRRF', 'CSLL', 'COFINS', 'PIS'].filter(t => new RegExp('\\b' + t + '\\b').test(d));
+  if (achados.length > 1) return 'agreg';
+  return achados.length ? achados[0].toLowerCase() : null;
+}
+
+async function csLerArquivos(files) {
+  const contas = [];
+  for (const f of files) {
+    let lidas;
+    try { lidas = dcLerRazao(concDecodificar(await f.arrayBuffer())); }
+    catch (e) { throw new Error(`${f.name}: ${e.message}`); }
+    if (!lidas.length) throw new Error(`${f.name}: nenhum lançamento com débito ou crédito.`);
+    lidas.forEach(x => {
+      const id = csIdentificarConta(x.descricao);
+      const slot = CS_CONTAS.find(c => c.id === id);
+      contas.push({ ...x, arquivo: f.name, id, slot: slot ? slot.nome : 'Conta não identificada' });
+    });
+  }
+  const ordem = c => { const i = CS_CONTAS.findIndex(x => x.id === c.id); return i < 0 ? 99 : i; };
+  contas.sort((a, b) => ordem(a) - ordem(b));
+  return contas;
+}
+
+function csDescreverIdentificacao(contas) {
+  const faltam = CS_CONTAS.filter(c => !contas.some(x => x.id === c.id)).map(c => c.nome);
+  return contas.map(c => `<div>${c.id ? '✔' : '⚠'} <b>${concEsc(c.slot)}</b></div>
+      <div>${concEsc(c.arquivo)} · conta ${concEsc(c.numero)} · ${concEsc(c.descricao)}</div>`).join('') +
+    faltam.map(n => `<div>✖ <b>${concEsc(n)}</b></div><div>nenhum arquivo</div>`).join('');
+}
+
+async function csIdentificarArquivos() {
+  const el = document.getElementById('cs-arquivos');
+  const files = [...document.getElementById('cs-files').files];
+  el.innerHTML = '';
+  if (!files.length) return;
+  try { el.innerHTML = csDescreverIdentificacao(await csLerArquivos(files)); }
+  catch (e) { el.innerHTML = `<div>✖</div><div>${concEsc(e.message)}</div>`; }
+}
+
+// Nome do .xlsx: tributo/conta + exercício (anos dos lançamentos).
+function concNomeArquivo(partes) {
+  return partes.filter(Boolean).join('_').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^A-Za-z0-9.\-]+/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '') + '.xlsx';
+}
+
+function concExercicio(lancamentos) {
+  const anos = [...new Set(lancamentos.map(l => l.data.slice(0, 4)))].sort();
+  if (!anos.length) return '';
+  return anos.length === 1 ? anos[0] : anos[0] + '-' + anos[anos.length - 1];
+}
+
 function csRotuloConta(c) {
   return [c.numero, c.descricao].filter(Boolean).join(' · ') || c.slot;
 }
@@ -4350,7 +4404,7 @@ function csConciliar(contas) {
     return {
       qtdSaldoAnt: g.qtdSaldoAnt, somaSaldoAnt: g.somaSaldoAnt, saldoNaoRecolhido: g.saldoNaoRecolhido,
       qtdForaSaldo: g.qtdForaSaldo, somaForaSaldo: g.somaForaSaldo,
-      conta: csRotuloConta(c), slot: c.slot, saldoAnterior: c.saldoAnterior,
+      conta: csRotuloConta(c), slot: c.slot, id: c.id, saldoAnterior: c.saldoAnterior,
       qtdDeb: c.lancamentos.filter(l => l.tipo === 'D').length,
       qtdCred: c.lancamentos.filter(l => l.tipo === 'C').length,
       somaDeb: soma(c.lancamentos, 'D'), somaCred: soma(c.lancamentos, 'C'),
@@ -4359,7 +4413,7 @@ function csConciliar(contas) {
       somaSemParDeb: soma(sp, 'D'), somaSemParCred: soma(sp, 'C'),
     };
   });
-  return { contas: resumo, pares, semPar };
+  return { contas: resumo, pares, semPar, exercicio: concExercicio(contas.flatMap(c => c.lancamentos)) };
 }
 
 function csRender(res) {
@@ -4450,31 +4504,27 @@ function csExportar() {
     concDataBR(p.c.data), p.c.lanc, p.c.reg, p.dias]));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(pr), 'Pares');
 
-  XLSX.writeFile(wb, 'conciliacao_impostos_cosirf.xlsx');
+  const tributo = res.contas.length === 1 ? res.contas[0].conta : 'COSIRF';
+  XLSX.writeFile(wb, concNomeArquivo(['Conciliacao', tributo, res.exercicio]));
 }
 
 async function runCosirf() {
   const btn = document.getElementById('cs-btn');
   document.getElementById('cs-download').innerHTML = '';
-  const escolhidos = CS_CONTAS.map(c => ({ ...c, file: document.getElementById('cs-file-' + c.id).files[0] }));
-  const faltam = escolhidos.filter(c => !c.file).map(c => c.nome);
-  if (faltam.length === CS_CONTAS.length) { setStatus('cs', 'error', 'Selecione os razões (.csv) das contas COSIRF.'); return; }
+  const files = [...document.getElementById('cs-files').files];
+  if (!files.length) { setStatus('cs', 'error', 'Selecione os razões (.csv) das contas COSIRF.'); return; }
   btn.disabled = true;
   try {
     setStatus('cs', 'info', 'Lendo os razões...');
-    const contas = [];
-    for (const c of escolhidos.filter(x => x.file)) {
-      let lidas;
-      try { lidas = dcLerRazao(concDecodificar(await c.file.arrayBuffer())); }
-      catch (e) { throw new Error(`${c.nome} (${c.file.name}): ${e.message}`); }
-      lidas.forEach(x => contas.push({ ...x, slot: c.nome }));
-    }
-    if (!contas.length) throw new Error('Nenhum lançamento com débito ou crédito foi encontrado nos razões.');
+    const contas = await csLerArquivos(files);
+    document.getElementById('cs-arquivos').innerHTML = csDescreverIdentificacao(contas);
     const vistos = new Set();
     for (const c of contas) {
       if (c.numero && vistos.has(c.numero)) throw new Error(`A conta ${c.numero} veio em mais de um arquivo.`);
       vistos.add(c.numero);
     }
+    const faltam = CS_CONTAS.filter(c => !contas.some(x => x.id === c.id)).map(c => c.nome);
+    const outras = contas.filter(c => !c.id).map(c => `${c.numero} ${c.descricao}`.trim());
     const res = csConciliar(contas);
     csUltimoResultado = res;
     csRender(res);
@@ -4482,7 +4532,8 @@ async function runCosirf() {
     setStatus('cs', res.semPar.length ? 'info' : 'ok',
       `${lanc} lançamentos lidos em ${contas.length} conta(s): ${res.pares.length} pares débito × crédito. ` +
       (res.semPar.length ? `${res.semPar.length} lançamento(s) sem par apontado(s) abaixo.` : 'Nenhum lançamento sem par.') +
-      (faltam.length ? ` Sem arquivo: ${faltam.join('; ')}.` : ''));
+      (faltam.length ? ` Sem arquivo: ${faltam.join('; ')}.` : '') +
+      (outras.length ? ` Conta(s) não identificada(s) como COSIRF, conciliada(s) mesmo assim: ${outras.join('; ')}.` : ''));
     if (typeof XLSX !== 'undefined') {
       document.getElementById('cs-download').innerHTML =
         '<a href="#" class="download-link" onclick="csExportar(); return false;">⬇ Baixar resultado (.xlsx)</a>';
