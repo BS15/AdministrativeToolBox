@@ -59,6 +59,7 @@ Confere contas de impostos retidos a recolher no razão (`.csv`, mesmo formato d
 - **Débito × crédito:** casamento por valor exato. Cada débito quita o crédito de mesmo valor mais antigo ainda em aberto, desde que lançado **antes** do débito: em data anterior ou, no mesmo dia, com nº de lançamento menor.
 - **Sem par:** débitos sem crédito anterior (em regra, recolhimentos de retenções do exercício anterior) e créditos não recolhidos (em regra, retenções do fim do período) são listados um a um, com data, nº do lançamento, registro contábil, valor e histórico.
 - **Saldo anterior:** os débitos sem crédito anterior são atribuídos ao saldo anterior da conta (retenções do exercício anterior ainda não recolhidas; as de restos a pagar, pagos em janeiro, entram no recolhimento da competência de janeiro) em ordem cronológica, enquanto couberem nele. Esses débitos ficam destacados em azul ("saldo anterior") na lista de sem par e na coluna Situação do XLSX. O quadro do saldo anterior mostra quanto do saldo não foi recolhido no período e os débitos sem crédito que não cabem no saldo (ajustes, lançamentos indevidos), em vermelho. Para saber exatamente quais débitos quitam o saldo é preciso o razão do exercício anterior.
+- **Totalizador dos sem par:** quantidade e soma dos débitos sem par (sem contar os débitos do saldo anterior) e dos créditos sem par, por conta (e total na aba COSIRF); também na aba "Totalizador sem par" do XLSX.
 - Confere a soma lida com a linha "Totais" do relatório. Os pares ficam numa lista recolhida na tela e na aba "Pares" do XLSX.
 
 ### Aba "Por conta (INSS, ISS…)"
@@ -76,5 +77,22 @@ Selecione de uma vez os razões das 5 contas de retenções federais (4 por trib
 - COSIRF - IRRF/COFINS/CSLL/PIS A RECOLHER (agregado)
 
 Resumo único das 5 contas, quadro do saldo anterior por conta e lista única dos lançamentos sem par, com a conta de cada um. XLSX nomeado com o tributo e o exercício (ex.: `Conciliacao_COSIRF_2026.xlsx`, ou `Conciliacao_2.1.2.1.01.01.008_COSIRF_-_PIS_A_RECOLHER_2026.xlsx` com uma conta só), com as abas Resumo, Saldo anterior, Sem par e Pares. Pode rodar com menos de 5 arquivos; a mesma conta em dois arquivos dá erro.
+
+### Aba "Pagamentos × Razão"
+
+Entradas: o **relatório de pagamentos** do SISCAC (`.csv`: blocos "Pago - dd/mm/aaaa" com Tipo da Guia, Nº da Guia e Valor, e itens com Nº Processo, Credor, Imposto, Nota Empenho, Nº Lançamento, Data e Valor) e os **razões** das contas de impostos a recolher (vários de uma vez).
+
+Algoritmo determinístico, chave = **nº do lançamento**:
+
+1. Lê as guias e os itens com Imposto preenchido; confere se a soma dos itens dá o valor da guia.
+2. Lê os débitos (recolhimentos) de todos os razões e concilia cada conta (débito × crédito).
+3. **Conta certa** de cada item, pelo campo Imposto: a conta de mesmo nome ("IRRF A RECOLHER" = conta IRRF A RECOLHER; "INSS A RECOLHER" = INSS); "IRRF/COFINS/CSLL/PIS A RECOLHER" = COSIRF agregado, que aceita também as contas COSIRF de um tributo só; "ISS - PMx" = conta de ISS.
+4. Cada item: **OK**; **pagamento sem débito nos razões**; **recolhimento na conta errada** (só o débito está noutra conta); **retenção e recolhimento na conta errada** (o débito está pareado com a retenção na mesma conta errada: o saldo não muda, mas o imposto está mal classificado); **valor diferente**; **data diferente**; **conta não enviada**. Débito dos razões, dentro do período, sem item no relatório e que não é ajuste: **débito sem pagamento no relatório**.
+5. **Ajustes entre contas**: mesmo nº de lançamento com débito numa conta e crédito de mesmo valor noutra, fora do relatório (ex.: "AJUSTE LANÇAMENTO CONTA INDEVIDA"). O crédito tira o valor da conta de origem; o débito o aplica na de destino.
+6. **Reclassificações pendentes**: cada recolhimento na conta errada deixa o valor "estacionado" nela, com destino na conta certa. Os ajustes, em ordem cronológica, levam primeiro o que está estacionado com destino à sua conta; um ajuste que leva tudo o que está estacionado numa conta (em bloco) carrega também os outros destinos, que seguem estacionados na nova conta. O que sobra estacionado é a reclassificação pendente (com o lançamento sugerido e os recolhimentos que nenhum ajuste cita pelo nº); o que um ajuste leva além disso é ajuste de outra natureza e fica nas contas.
+7. **Situação corrigida**: cada conta é conciliada de novo como se as reclassificações estivessem feitas (recolhimentos e pares na conta certa, sem a parte dos ajustes que só desfaz trocas). Mostra o saldo anterior × débitos sem crédito anterior (uma diferença igual a ajuste de outra natureza na conta é dada como coberta) e as retenções a recolher.
+8. **Conclusões** em texto, na tela e no XLSX.
+
+XLSX `Conciliacao_Pagamentos_x_Razao_<exercício>.xlsx` com as abas Conclusões, Resumo, Ajustes entre contas, Reclassificações, Situação corrigida, A recolher, Divergências e Todos.
 
 Endereços antigos (`app.html#app=debcred` e `#app=cosirf`) abrem a Conciliação de Impostos na aba correspondente.
