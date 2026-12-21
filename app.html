@@ -103,10 +103,15 @@
     .conc-kpis .conc-k-falta span { color: #b02a37; }
     details summary { cursor: pointer; }
     #panel-pix, body.standalone #panel-pix { max-width: 1280px; }
-    #panel-debcred, body.standalone #panel-debcred { max-width: 1280px; }
-    #panel-debcred .card h3 { font-size: 0.9rem; color: #003366; margin: 1.1rem 0 0.4rem; }
-    #panel-cosirf, body.standalone #panel-cosirf { max-width: 1280px; }
-    #panel-cosirf .card h3 { font-size: 0.9rem; color: #003366; margin: 1.1rem 0 0.4rem; }
+    #panel-impostos, body.standalone #panel-impostos { max-width: 1280px; }
+    #panel-impostos .card h3 { font-size: 0.9rem; color: #003366; margin: 1.1rem 0 0.4rem; }
+    .imp-intro p, .imp-intro li { font-size: 0.85rem; color: #333; line-height: 1.45; }
+    .imp-intro ul { margin: 0.3rem 0 0.6rem 1.2rem; padding: 0; }
+    .imp-subtabs { display: flex; gap: 0.4rem; margin: 0 0 1rem; }
+    .imp-sub-btn { padding: 0.45rem 0.9rem; border: 1px solid #ccd5e0; background: #fff; color: #003366; border-radius: 6px; cursor: pointer; font-size: 0.85rem; }
+    .imp-sub-btn.active { background: #003366; color: #fff; border-color: #003366; }
+    .imp-sub { display: none; }
+    .imp-sub.active { display: block; }
     .cs-arquivos { display: grid; grid-template-columns: max-content 1fr; gap: 0.35rem 0.8rem; align-items: center; margin: 0.6rem 0; }
     .cs-arquivos label { margin: 0; }
     .pix-code { font-family: ui-monospace, Consolas, monospace; font-size: 0.72rem; word-break: break-all; max-width: 520px; }
@@ -127,8 +132,7 @@
   <a href="./boleto-extraction.html">Standalone: Boletos PDF</a>
   <a href="./conciliacao-pagamentos.html">Standalone: Conciliação de Pagamentos</a>
   <a href="./pix-copia-e-cola.html">Standalone: Pix Copia e Cola</a>
-  <a href="./conciliacao-debito-credito.html">Standalone: Conciliação Débito × Crédito</a>
-  <a href="./conciliacao-cosirf.html">Standalone: Impostos Federais (COSIRF)</a>
+  <a href="./conciliacao-impostos.html">Standalone: Conciliação de Impostos</a>
 </div>
 
 <div class="tabs">
@@ -138,8 +142,7 @@
   <button class="tab-btn" onclick="switchTab('boleto', this)">Boletos PDF → CSV</button>
   <button class="tab-btn" onclick="switchTab('conciliacao', this)">Conciliação de Pagamentos</button>
   <button class="tab-btn" onclick="switchTab('pix', this)">Pix Copia e Cola → Excel</button>
-  <button class="tab-btn" onclick="switchTab('debcred', this)">Conciliação Débito × Crédito</button>
-  <button class="tab-btn" onclick="switchTab('cosirf', this)">Impostos Federais (COSIRF)</button>
+  <button class="tab-btn" onclick="switchTab('impostos', this)">Conciliação de Impostos</button>
 </div>
 
 <!-- ── PAINEL SISCAC ───────────────────────────────────────────────── -->
@@ -405,23 +408,37 @@
   <div id="pix-result"></div>
 </div>
 
-<!-- ── PAINEL CONCILIAÇÃO DÉBITO × CRÉDITO (razão) ─────────────────────── -->
-<div id="panel-debcred" class="panel">
+<!-- ── PAINEL CONCILIAÇÃO DE IMPOSTOS (razão) ─────────────────────────── -->
+<div id="panel-impostos" class="panel">
+  <div class="card imp-intro">
+    <h2>Conciliação de Impostos</h2>
+    <p>Confere as contas de impostos retidos a recolher no razão contábil (.csv). Em cada conta, o <b>crédito</b> é a retenção lançada e o <b>débito</b> é o recolhimento (DARF/GPS/guia). As regras são as mesmas nas duas abas:</p>
+    <ul>
+      <li><b>Débito × crédito:</b> cada débito quita um, e só um, crédito de mesmo valor lançado <b>antes</b> dele, começando pelo mais antigo em aberto.</li>
+      <li><b>Sem par:</b> débito sem crédito anterior (em regra, recolhimento de retenção do exercício anterior) e crédito não recolhido (em regra, retenções do fim do período) são listados um a um, com nº do lançamento, registro contábil e valor.</li>
+      <li><b>Saldo anterior:</b> os débitos sem crédito anterior devem somar o saldo anterior da conta (retenções do exercício anterior ainda não recolhidas, incluídas as de restos a pagar). A diferença aparece em destaque.</li>
+    </ul>
+    <div class="imp-subtabs">
+      <button class="imp-sub-btn active" data-sub="geral" onclick="impSubTab('geral')">Por conta (INSS, ISS…)</button>
+      <button class="imp-sub-btn" data-sub="cosirf" onclick="impSubTab('cosirf')">COSIRF · federais retidos</button>
+    </div>
+  </div>
+
+  <div id="imp-sub-geral" class="imp-sub active">
   <div class="card">
-    <h2>Conciliação Débito × Crédito do Razão</h2>
+    <h2>Impostos por conta (INSS, ISS e outros)</h2>
     <label>Razão (.csv exportado do sistema contábil)</label>
     <input type="file" id="dc-razao-file" accept=".csv,.txt" />
-    <label>Casa cada débito com um, e só um, crédito de mesmo valor lançado antes dele (o mais antigo em aberto primeiro), dentro de cada conta. Aponta os lançamentos que ficarem sem par, com nº do lançamento, registro contábil e valor.</label>
-    <button class="run-btn" id="dc-btn" onclick="runDebitoCredito()">Conciliar débitos e créditos</button>
+    <label>Um razão com uma ou mais contas de imposto a recolher (ex.: INSS A RECOLHER). Cada conta é conciliada separadamente.</label>
+    <button class="run-btn" id="dc-btn" onclick="runDebitoCredito()">Conciliar impostos</button>
     <div id="dc-status" class="status-box"></div>
     <div id="dc-download"></div>
   </div>
 
   <div id="dc-result"></div>
-</div>
+  </div>
 
-<!-- ── PAINEL IMPOSTOS FEDERAIS (COSIRF) ───────────────────────────────── -->
-<div id="panel-cosirf" class="panel">
+  <div id="imp-sub-cosirf" class="imp-sub">
   <div class="card">
     <h2>Conciliação de Impostos Federais Retidos (COSIRF)</h2>
     <label>Razões (.csv exportados do sistema contábil), um por conta</label>
@@ -432,13 +449,14 @@
       <label for="cs-file-pis">COSIRF - PIS A RECOLHER</label><input type="file" id="cs-file-pis" accept=".csv,.txt" />
       <label for="cs-file-agreg">COSIRF - IRRF/COFINS/CSLL/PIS A RECOLHER</label><input type="file" id="cs-file-agreg" accept=".csv,.txt" />
     </div>
-    <label>Em cada conta, casa cada débito com um, e só um, crédito de mesmo valor (e vice-versa), lançado antes dele (o mais antigo em aberto primeiro). Aponta os lançamentos que ficarem sem par, com conta, nº do lançamento, registro contábil e valor.</label>
+    <label>As retenções federais ficam em 5 contas: 4 por tributo (código individual) e 1 agregada (IN RFB 1.234, código único para IRRF/CSLL/COFINS/PIS). Envie um razão por conta; cada conta é conciliada separadamente e o resultado sai num relatório e numa planilha só.</label>
     <button class="run-btn" id="cs-btn" onclick="runCosirf()">Conciliar impostos federais</button>
     <div id="cs-status" class="status-box"></div>
     <div id="cs-download"></div>
   </div>
 
   <div id="cs-result"></div>
+  </div>
 </div>
 
 <footer>AdministrativeToolBox · uso interno</footer>
@@ -447,7 +465,9 @@
 // ═══════════════════════════════════════════════════════════════════════════
 // UI helpers
 // ═══════════════════════════════════════════════════════════════════════════
-const APP_NAMES = ['siscac', 'reinf', 'diarias', 'boleto', 'conciliacao', 'pix', 'debcred', 'cosirf'];
+const APP_NAMES = ['siscac', 'reinf', 'diarias', 'boleto', 'conciliacao', 'pix', 'impostos'];
+// Endereços antigos (abas separadas) caem na Conciliação de Impostos, na sub-aba certa.
+const APP_ALIASES = { debcred: ['impostos', 'geral'], cosirf: ['impostos', 'cosirf'] };
 const APP_TITLES = {
   siscac: 'Payments Report Extraction (SISCAC)',
   reinf: 'EFD-Reinf XML Generator',
@@ -455,9 +475,15 @@ const APP_TITLES = {
   boleto: 'Boleto Digitable Line Extractor',
   conciliacao: 'Conciliação de Pagamentos',
   pix: 'Pix Copia e Cola → Excel',
-  debcred: 'Conciliação Débito × Crédito',
-  cosirf: 'Impostos Federais (COSIRF)',
+  impostos: 'Conciliação de Impostos',
 };
+
+function impSubTab(sub) {
+  document.querySelectorAll('.imp-sub-btn').forEach(b => b.classList.toggle('active', b.dataset.sub === sub));
+  document.querySelectorAll('.imp-sub').forEach(d => d.classList.toggle('active', d.id === 'imp-sub-' + sub));
+  const params = parseHashParams();
+  if (params.get('app') === 'impostos') { params.set('sub', sub); history.replaceState(null, '', '#' + params.toString()); }
+}
 
 function parseHashParams() {
   return new URLSearchParams((window.location.hash || '').replace(/^#/, ''));
@@ -497,10 +523,13 @@ function applyStandaloneLayout(activeAppName) {
 
 function initializeAppFromHash() {
   const params = parseHashParams();
-  const requested = params.get('app');
+  let requested = params.get('app');
+  let sub = params.get('sub');
+  if (APP_ALIASES[requested]) [requested, sub] = APP_ALIASES[requested];
   const appName = APP_NAMES.includes(requested) ? requested : 'siscac';
   const btn = document.querySelector(`.tab-btn[onclick*="'${appName}'"]`);
   switchTab(appName, btn, { skipHash: true });
+  if (appName === 'impostos' && ['geral', 'cosirf'].includes(sub)) impSubTab(sub);
   applyStandaloneLayout(appName);
 }
 
@@ -3976,7 +4005,7 @@ async function runPixExtraction() {
 </script>
 <script>
 // ═══════════════════════════════════════════════════════════════════════════
-// Conciliação Débito × Crédito do razão (relação biunívoca por valor)
+// Conciliação de Impostos · aba "Por conta" (débito × crédito do razão, relação biunívoca por valor)
 //
 // Lê o razão (.csv, mesmo relatório da Conciliação de Pagamentos) e, dentro de
 // cada conta, casa cada lançamento a débito com um, e só um, lançamento a
@@ -4114,6 +4143,24 @@ function dcConciliarConta(conta) {
   };
 }
 
+// Saldo anterior × débitos sem crédito anterior: os débitos sem par são, em
+// regra, recolhimentos de retenções do exercício anterior, então devem somar o
+// saldo anterior. A diferença aponta ajustes, lançamentos indevidos etc.
+function dcDifSaldoAnterior(r) {
+  return r.semParDeb - (r.saldoAnterior || 0);
+}
+
+function dcLinhaSaldoAnterior(r) {
+  const qtd = r.semPar.filter(l => l.tipo === 'D').length;
+  const dif = dcDifSaldoAnterior(r);
+  return `<h3>Saldo anterior × débitos sem crédito anterior</h3>
+    <table class="conc-table"><thead><tr><th class="num">Saldo anterior</th><th class="num">Débitos sem crédito anterior</th><th class="num">Σ débitos sem crédito anterior</th><th class="num">Diferença</th><th></th></tr></thead><tbody>
+      <tr class="${dif ? 'conc-tr-falta' : 'conc-tr-ok'}"><td class="num">${r.saldoAnterior == null ? '—' : concFmt(r.saldoAnterior)}</td>
+        <td class="num">${qtd}</td><td class="num">${concFmt(r.semParDeb)}</td><td class="num"><b>${concFmt(dif)}</b></td>
+        <td>${dif === 0 ? '✔ fecha' : dif > 0 ? '✖ débitos a mais: há débitos sem crédito que não quitam o saldo anterior' : '✖ débitos a menos: parte do saldo anterior não foi recolhida no período'}</td></tr>
+    </tbody></table>`;
+}
+
 function dcRender(contas) {
   let html = '';
   contas.forEach(r => {
@@ -4135,7 +4182,8 @@ function dcRender(contas) {
         ${r.totalDeb != null ? `<tr class="${totOk ? 'conc-tr-ok' : 'conc-tr-falta'}"><td>Linha "Totais" do relatório ${totOk ? '✔ confere' : '✖ não confere com a soma lida'}</td><td class="num">${concFmt(r.totalDeb)}</td><td class="num">${concFmt(r.totalCred)}</td><td class="num">${concFmt(r.totalCred - r.totalDeb)}</td></tr>` : ''}
         <tr class="conc-total"><td>Lançamentos sem par</td><td class="num">${concFmt(r.semParDeb)}</td><td class="num">${concFmt(r.semParCred)}</td><td class="num">${concFmt(r.semParCred - r.semParDeb)}</td></tr>
       </tbody></table>
-      <p class="conc-sub">Os pares se anulam, então crédito − débito dos lançamentos sem par é igual ao do período inteiro.${r.saldoAnterior != null ? ` Saldo anterior da conta: ${concFmt(r.saldoAnterior)} (lançamentos de exercícios anteriores não estão no relatório e podem explicar débitos sem crédito no início do período).` : ''}</p>
+      ${dcLinhaSaldoAnterior(r)}
+      <p class="conc-sub">Os pares se anulam, então crédito − débito dos lançamentos sem par é igual ao do período inteiro.</p>
 
       <h3>Lançamentos sem par (${r.semPar.length})</h3>
       ${r.semPar.length ? `<table class="conc-table"><thead><tr><th>Data</th><th>Nº do lançamento</th><th>Registro contábil</th><th>D/C</th><th class="num">Valor</th><th>Histórico</th></tr></thead><tbody>
@@ -4162,10 +4210,12 @@ function dcExportar() {
   const wb = XLSX.utils.book_new();
 
   const resumo = [['Conta', 'Descrição', 'Débitos', 'Créditos', 'Pares', 'Débitos sem par', 'Créditos sem par',
-    'Σ débitos', 'Σ créditos', 'Σ débitos sem par', 'Σ créditos sem par', 'Totais do relatório (D)', 'Totais do relatório (C)']];
+    'Σ débitos', 'Σ créditos', 'Σ débitos sem par', 'Σ créditos sem par', 'Totais do relatório (D)', 'Totais do relatório (C)',
+    'Saldo anterior', 'Diferença: Σ débitos sem crédito anterior − saldo anterior']];
   contas.forEach(r => resumo.push([r.numero, r.descricao, r.qtdDeb, r.qtdCred, r.pares.length,
     r.semPar.filter(l => l.tipo === 'D').length, r.semPar.filter(l => l.tipo === 'C').length,
-    v(r.somaDeb), v(r.somaCred), v(r.semParDeb), v(r.semParCred), v(r.totalDeb), v(r.totalCred)]));
+    v(r.somaDeb), v(r.somaCred), v(r.semParDeb), v(r.semParCred), v(r.totalDeb), v(r.totalCred),
+    v(r.saldoAnterior), v(dcDifSaldoAnterior(r))]));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(resumo), 'Resumo');
 
   const sp = [['Conta', 'Data', 'Nº do lançamento', 'Registro contábil', 'D/C', 'Valor', 'Histórico']];
@@ -4178,7 +4228,7 @@ function dcExportar() {
     concDataBR(p.c.data), p.c.lanc, p.c.reg, p.dias])));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(pr), 'Pares');
 
-  XLSX.writeFile(wb, 'conciliacao_debito_credito.xlsx');
+  XLSX.writeFile(wb, 'conciliacao_impostos.xlsx');
 }
 
 async function runDebitoCredito() {
@@ -4214,13 +4264,13 @@ async function runDebitoCredito() {
 </script>
 <script>
 // ═══════════════════════════════════════════════════════════════════════════
-// Conciliação de Impostos Federais Retidos (COSIRF)
+// Conciliação de Impostos · aba COSIRF (impostos federais retidos)
 //
 // Recebe os razões das 5 contas COSIRF (IRRF, CSLL, COFINS, PIS e a agregada
 // IRRF/COFINS/CSLL/PIS) e casa cada débito com um, e só um, crédito de mesmo
-// valor, em ordem cronológica, como a Conciliação Débito × Crédito, dentro de
+// valor, com a mesma regra da aba "Por conta", dentro de
 // cada conta. O resultado das 5 contas sai num relatório e numa planilha só.
-// Reaproveita dcLerRazao, dcConciliarConta e dcChaveLanc (Débito × Crédito) e
+// Reaproveita dcLerRazao, dcConciliarConta e dcChaveLanc (aba "Por conta") e
 // os auxiliares conc* da Conciliação de Pagamentos. Valores em centavos.
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -4356,7 +4406,7 @@ function csExportar() {
     concDataBR(p.c.data), p.c.lanc, p.c.reg, p.dias]));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(pr), 'Pares');
 
-  XLSX.writeFile(wb, 'conciliacao_cosirf.xlsx');
+  XLSX.writeFile(wb, 'conciliacao_impostos_cosirf.xlsx');
 }
 
 async function runCosirf() {
