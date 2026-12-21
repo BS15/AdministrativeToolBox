@@ -55,7 +55,7 @@ O que faz:
 
 Confere, no razão de uma conta (ex.: INSS a recolher), se cada débito tem um, e só um, crédito de mesmo valor, e vice-versa (relação biunívoca). Entrada: o mesmo razão em CSV da Conciliação de Pagamentos (colunas Data, Histórico, Número do Lançamento, Registro Contábil, Débito, Crédito).
 
-- O casamento é por valor exato, dentro de cada conta do relatório. Se houver mais de um candidato de mesmo valor, casa em ordem cronológica: o 1º débito com o 1º crédito, o 2º com o 2º, e assim por diante (data, depois nº do lançamento). Os que sobram são os mais recentes.
+- O casamento é por valor exato, dentro de cada conta do relatório. Cada débito (baixa) quita o crédito de mesmo valor mais antigo ainda em aberto, desde que lançado em **data anterior** à do débito (data, depois nº do lançamento). Débitos sem crédito anterior ficam sem par (em geral quitam o saldo anterior, no início do período); créditos não quitados ficam sem par (em geral ainda a recolher, no fim do período).
 - Lista os lançamentos **sem par** com data, nº do lançamento, registro contábil, débito/crédito, valor e histórico, um por linha.
 - Confere a soma lida com a linha "Totais" do relatório e mostra o saldo anterior, que explica débitos sem crédito no início do período (provisões do exercício anterior).
 - Os pares encontrados ficam numa lista recolhida na tela e na aba "Pares" do XLSX.
@@ -129,4 +129,4 @@ Recebe os razões (`.csv`, mesmo formato da Conciliação Débito × Crédito) d
 - COSIRF - PIS A RECOLHER
 - COSIRF - IRRF/COFINS/CSLL/PIS A RECOLHER (agregado)
 
-Em cada conta, separadamente, casa cada débito com um, e só um, crédito de mesmo valor, em ordem cronológica (mesma regra da Conciliação Débito × Crédito). Mostra um resumo das 5 contas (quantidades, somas, conferência com a linha "Totais" e saldo anterior) e a lista única dos lançamentos sem par, com a conta de cada um. O XLSX tem as abas Resumo, Sem par e Pares. Pode rodar com menos de 5 arquivos; a mesma conta em dois arquivos dá erro.
+Em cada conta, separadamente, casa cada débito com um, e só um, crédito de mesmo valor lançado antes dele, o mais antigo em aberto primeiro (mesma regra da Conciliação Débito × Crédito). Mostra um resumo das 5 contas (quantidades, somas, conferência com a linha "Totais" e saldo anterior) e a lista única dos lançamentos sem par, com a conta de cada um. Confere também, por conta, se os débitos sem crédito anterior no período somam o **saldo anterior** (recolhimentos de retenções de exercícios anteriores) e destaca a diferença. O XLSX tem as abas Resumo, Saldo anterior, Sem par e Pares. Pode rodar com menos de 5 arquivos; a mesma conta em dois arquivos dá erro.
