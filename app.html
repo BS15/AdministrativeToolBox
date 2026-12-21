@@ -4117,7 +4117,7 @@ function dcChaveLanc(l) {
   return m ? m[2] + m[1].padStart(10, '0') : l.lanc;
 }
 
-function dcConciliarConta(conta) {
+function dcConciliarConta(conta, opts) {
   const porValor = new Map();
   conta.lancamentos.forEach(l => {
     const g = porValor.get(l.valor) || { D: [], C: [] };
@@ -4146,6 +4146,7 @@ function dcConciliarConta(conta) {
     }
     g.C.slice(ic).forEach(c => semPar.push(c));
   }
+  if (opts && opts.multiplos) dcParesMultiplos(pares, semPar);
   const ord = (a, b) => a.data.localeCompare(b.data) || dcChaveLanc(a).localeCompare(dcChaveLanc(b)) || a.tipo.localeCompare(b.tipo);
   semPar.sort(ord);
   pares.sort((a, b) => ord(a.d.data <= a.c.data ? a.d : a.c, b.d.data <= b.c.data ? b.d : b.c));
@@ -4175,6 +4176,27 @@ function dcConciliarConta(conta) {
     qtdDeb: conta.lancamentos.filter(l => l.tipo === 'D').length,
     qtdCred: conta.lancamentos.filter(l => l.tipo === 'C').length,
   };
+}
+
+// Um débito que recolhe duas retenções de uma vez (ex.: INSS Terceiros 554,40 =
+// 2 × 277,20): depois do pareamento 1:1, cada débito sem par quita o primeiro
+// par de créditos sem par, lançados antes dele e até 45 dias antes, cuja soma
+// é exatamente o valor do débito. Só no Pagamentos × Razão (opts.multiplos).
+function dcParesMultiplos(pares, semPar) {
+  const cron = (a, b) => a.data.localeCompare(b.data) || dcChaveLanc(a).localeCompare(dcChaveLanc(b));
+  const usados = new Set();
+  semPar.filter(l => l.tipo === 'D').sort(cron).forEach(d => {
+    const cands = semPar.filter(c => c.tipo === 'C' && !usados.has(c) && cron(c, d) < 0 && concDiasEntre(c.data, d.data) <= 45).sort(cron);
+    for (let i = 0; i < cands.length; i++) {
+      const j = cands.findIndex((c, k) => k > i && cands[i].valor + c.valor === d.valor);
+      if (j < 0) continue;
+      const cs = [cands[i], cands[j]];
+      cs.forEach(c => usados.add(c)); usados.add(d);
+      pares.push({ valor: d.valor, d, c: cs[0], cs, multiplo: true, dias: concDiasEntre(cs[0].data, d.data) });
+      return;
+    }
+  });
+  for (let k = semPar.length - 1; k >= 0; k--) if (usados.has(semPar[k])) semPar.splice(k, 1);
 }
 
 // Saldo anterior: os débitos sem crédito anterior são, em regra, recolhimentos
@@ -4625,9 +4647,12 @@ const PR_SIT = {
   valor: 'Valor diferente',
   data: 'Data diferente',
   semPagamento: 'Débito sem pagamento no relatório',
+  semImposto: 'Pago no relatório sem o campo Imposto',
   guia: 'Guia com soma diferente',
 };
-const PR_DIVERGENCIAS = ['semDebito', 'contaTrocada', 'parTrocado', 'valor', 'data', 'semPagamento', 'guia'];
+const PR_DIVERGENCIAS = ['semDebito', 'contaTrocada', 'parTrocado', 'valor', 'semPagamento', 'guia'];
+// Avisos: não impedem a conciliação, mas convém conferir.
+const PR_AVISOS = ['data', 'semImposto'];
 const PR_TRIBUTOS = ['IRRF', 'CSLL', 'COFINS', 'PIS'];
 
 // Família da conta/imposto: INSS, ISS ou COSIRF (IRRF/CSLL/COFINS/PIS).
@@ -4655,8 +4680,16 @@ function prLerPagamentos(text) {
   };
   const guias = [];
   let g = null, col = null;
+  let rodapeImpostos = null;
   rows.forEach((r, idx) => {
     const c0 = String(r[0] || '').trim();
+    // Rodapé "Impostos: | A pagar | Pago | Total": guarda o Total.
+    const iImp = r.findIndex(c => concNorm(c) === 'IMPOSTOS:');
+    if (iImp >= 0) {
+      const vals = r.slice(iImp + 1).map(c => String(c).trim()).filter(Boolean);
+      if (vals.length) rodapeImpostos = concCentavos(vals[vals.length - 1]);
+      return;
+    }
     if (/^PAGO\s*-/.test(concNorm(c0))) {
       g = { data: concData(c0.replace(/^[^-]*-\s*/, '')), tipo: '', numero: '', valor: null, itens: [], linha: idx + 1 };
       guias.push(g); col = null; return;
@@ -4680,6 +4713,7 @@ function prLerPagamentos(text) {
     }
   });
   if (!guias.length) throw new Error('Relatório de pagamentos: não encontrei blocos "Pago - dd/mm/aaaa".');
+  guias.rodapeImpostos = rodapeImpostos;
   return guias;
 }
 
@@ -4722,9 +4756,10 @@ function prAjustes(contas, noRelatorio) {
     if (noRelatorio.has(lanc) || ls.length !== 2) return;
     const d = ls.find(x => x.l.tipo === 'D'), cr = ls.find(x => x.l.tipo === 'C');
     if (!d || !cr || d.c === cr.c || d.l.valor !== cr.l.valor) return;
-    const cit = [...d.l.hist.matchAll(/N\S*\s*(\d{1,6})\/(\d{4})/g)].map(m => m[1].padStart(5, '0') + '/' + m[2]);
+    // Lançamentos citados no histórico ("N° 1221/2026", "- 4005/2025"); datas (dd/mm/aaaa) não contam.
+    const cit = [...(d.l.hist + ' ' + cr.l.hist).matchAll(/(?<![\d\/])(\d{3,6})\/(\d{4})\b/g)].map(m => m[1].padStart(5, '0') + '/' + m[2]);
     ajustes.push({ lanc, data: d.l.data, valor: d.l.valor, hist: d.l.hist || cr.l.hist, de: cr.c.id, para: d.c.id, citados: cit,
-      lD: d.l, lC: cr.l, explicado: 0, naoExplicado: 0 });
+      lD: d.l, lC: cr.l, explicado: 0, naoExplicado: 0, tipo: 'outro', retencao: null });
   });
   ajustes.sort((a, b) => a.data.localeCompare(b.data) || dcChaveLanc(a).localeCompare(dcChaveLanc(b)));
   return ajustes;
@@ -4768,20 +4803,19 @@ function prCruzar(guias, contasIn) {
   const porId = new Map(contas.map(c => [c.id, c]));
   const debitos = new Map();
   const parDoDebito = new Map();
-  const creditosSemPar = [];
   contas.forEach(c => {
     c.lancamentos.forEach(l => { if (l.tipo === 'D') debitos.set(l.lanc, { ...l, conta: c.rotulo, contaId: c.id, familia: c.familia, orig: l }); });
-    const r = dcConciliarConta(c);
-    r.pares.forEach(p => parDoDebito.set(p.d, p.c));
-    r.semPar.forEach(l => { if (l.tipo === 'C') creditosSemPar.push({ ...l, conta: c.rotulo, contaId: c.id, familia: c.familia, usado: false }); });
+    dcConciliarConta(c, { multiplos: true }).pares.forEach(p => parDoDebito.set(p.d, p.c));
   });
-  creditosSemPar.sort((a, b) => a.data.localeCompare(b.data) || dcChaveLanc(a).localeCompare(dcChaveLanc(b)));
 
   const itensImposto = guias.flatMap(g => g.itens.filter(i => i.imposto));
   const datas = guias.map(g => g.data).filter(Boolean).sort();
   const periodo = { ini: datas[0], fim: datas[datas.length - 1] };
   const noRelatorio = new Set(itensImposto.map(i => i.lanc));
-  const ajustes = prAjustes(contas, noRelatorio);
+  // Itens pagos sem o campo Imposto (ex.: "RECEITA FEDERAL", INSS Terceiros).
+  const semCampoImposto = new Map();
+  guias.forEach(g => g.itens.forEach(i => { if (!i.imposto && i.lanc) semCampoImposto.set(i.lanc, i); }));
+  const ajustes = prAjustes(contas, new Set([...noRelatorio, ...semCampoImposto.keys()]));
   const lancAjuste = new Set(ajustes.map(a => a.lanc));
 
   const linhas = [];
@@ -4799,18 +4833,18 @@ function prCruzar(guias, contasIn) {
     const linha = { sit, lanc: i.lanc, dataPag: i.data, guia: `${i.guia.tipo} ${i.guia.numero}`.trim(), imposto: i.imposto,
       credor: i.credor, proc: i.proc, ne: i.ne, valorPag: i.valor, conta: d ? d.conta : '', contaId: d ? d.contaId : '', valorRazao: d ? d.valor : null,
       dataRazao: d ? d.data : null, registro: d ? d.reg : '', hist: d ? d.hist : '', credito: par ? { ...par, conta: d.conta } : null,
-      contaCerta: esperada ? esperada.rotulo : '', contaCertaId: esperada ? esperada.id : '', debito: d ? d.orig : null };
-    if (sit === 'semDebito') {
-      // Crédito sem par de mesmo valor na família esperada: o mais antigo lançado
-      // até a data do pagamento; senão, o primeiro posterior.
-      const cands = creditosSemPar.filter(x => !x.usado && x.familia === fam && x.valor === i.valor);
-      const c = cands.find(x => x.data <= i.data) || cands[0];
-      if (c) { c.usado = true; linha.credito = c; }
-    }
+      contaCerta: esperada ? esperada.rotulo : '', contaCertaId: esperada ? esperada.id : '', debito: d ? d.orig : null,
+      familia: fam, dias: d && d.data !== i.data ? concDiasEntre(d.data, i.data) : 0 };
     linhas.push(linha);
   });
   debitos.forEach(d => {
     if (noRelatorio.has(d.lanc) || lancAjuste.has(d.lanc)) return;
+    const pg = semCampoImposto.get(d.lanc);
+    if (pg) {
+      linhas.push({ sit: 'semImposto', lanc: d.lanc, dataPag: pg.data, guia: `${pg.guia.tipo} ${pg.guia.numero}`.trim(), imposto: '', credor: pg.credor, proc: pg.proc, ne: pg.ne,
+        valorPag: pg.valor, conta: d.conta, contaId: d.contaId, valorRazao: d.valor, dataRazao: d.data, registro: d.reg, hist: d.hist, credito: null, contaCerta: '' });
+      return;
+    }
     if (periodo.ini && (d.data < periodo.ini || d.data > periodo.fim)) return;
     linhas.push({ sit: 'semPagamento', lanc: d.lanc, dataPag: null, guia: '', imposto: '', credor: '', proc: '', ne: '',
       valorPag: null, conta: d.conta, contaId: d.contaId, valorRazao: d.valor, dataRazao: d.data, registro: d.reg, hist: d.hist, credito: null, contaCerta: '' });
@@ -4844,8 +4878,43 @@ function prCruzar(guias, contasIn) {
     t.linha.reclass = pend ? 'pendente' : 'ajustado';
   });
 
+  // Ajuste que move a RETENÇÃO (não o recolhimento): o débito do ajuste quita,
+  // na conta errada, uma retenção lançada antes; o crédito a lança na conta
+  // certa. Quando o ajuste não desfaz recolhimento trocado e não cita um
+  // recolhimento, o crédito do ajuste passa a valer na data da retenção
+  // original, para parear com o recolhimento feito antes do ajuste.
+  const credPorLanc = new Map();
+  contas.forEach(c => c.lancamentos.forEach(l => { if (l.tipo === 'C') credPorLanc.set(l.lanc + '|' + c.id, l); }));
+  ajustes.forEach(a => {
+    if (a.explicado) { a.tipo = 'recolhimento'; return; }
+    if (a.citados.some(x => debitos.has(x) && !lancAjuste.has(x))) return;
+    const citada = a.citados.map(x => credPorLanc.get(x + '|' + a.para)).find(Boolean);
+    const orig = citada || parDoDebito.get(a.lD);
+    if (!orig || orig.valor !== a.valor || lancAjuste.has(orig.lanc) || orig.data > a.data) return;
+    a.tipo = 'retencao'; a.retencao = orig; a.naoExplicado = 0;
+    const novo = { ...a.lC, data: orig.data, dataAjuste: a.lC.data };
+    const conta = porId.get(a.de);
+    conta.lancamentos = conta.lancamentos.map(l => l === a.lC ? novo : l);
+    a.lC = novo;
+  });
+
+  // Créditos sem par (já com as retenções reclassificadas) que cada pagamento
+  // sem débito quitaria: mesmo valor na família esperada, o mais antigo até a
+  // data do pagamento; senão, o primeiro posterior.
+  const creditosSemPar = [];
+  contas.forEach(c => dcConciliarConta(c, { multiplos: true }).semPar.forEach(l => {
+    if (l.tipo === 'C') creditosSemPar.push({ ...l, conta: c.rotulo, contaId: c.id, familia: c.familia, usado: false });
+  }));
+  creditosSemPar.sort((a, b) => a.data.localeCompare(b.data) || dcChaveLanc(a).localeCompare(dcChaveLanc(b)));
+  linhas.filter(l => l.sit === 'semDebito').forEach(l => {
+    const cands = creditosSemPar.filter(x => !x.usado && x.familia === l.familia && x.valor === l.valorPag);
+    const c = cands.find(x => x.data <= l.dataPag) || cands[0];
+    if (c) { c.usado = true; l.credito = c; }
+  });
+
+  const somaImpostos = itensImposto.reduce((s, i) => s + i.valor, 0);
   const corrigidas = prSituacaoCorrigida(contas, linhas, ajustes);
-  return { linhas, guias: guias.filter(g => g.itens.some(i => i.imposto)).length, itens: itensImposto.length, debitos: debitos.size, periodo,
+  return { rodape: { lido: guias.rodapeImpostos, soma: somaImpostos }, linhas, guias: guias.filter(g => g.itens.some(i => i.imposto)).length, itens: itensImposto.length, debitos: debitos.size, periodo,
     familias: [...new Set(contas.map(c => c.familia))], contas, porId, ajustes, pendencias, corrigidas };
 }
 
@@ -4872,11 +4941,11 @@ function prSituacaoCorrigida(contas, linhas, ajustes) {
     });
   });
   return contas.map(c => {
-    const r = dcConciliarConta(cl.get(c.id));
+    const r = dcConciliarConta(cl.get(c.id), { multiplos: true });
     // Diferença do saldo anterior coberta por ajuste que fica na conta (ex.:
     // um crédito de ajuste que devolve à conta um débito de outra).
     const difSaldo = r.somaSaldoAnt + r.somaForaSaldo - (r.saldoAnterior || 0);
-    const ajCred = ajustes.filter(a => a.naoExplicado && a.de === c.id);
+    const ajCred = ajustes.filter(a => a.tipo === 'outro' && a.naoExplicado && a.de === c.id);
     const cobre = difSaldo > 0 && ajCred.reduce((s, a) => s + a.naoExplicado, 0) === difSaldo ? ajCred : [];
     const abertos = r.semPar.filter(l => l.tipo === 'C' && !cobre.some(a => a.lC === l || a.lanc === l.lanc));
     return { ...r, id: c.id, rotulo: c.rotulo, difSaldo, cobre, abertos,
@@ -4909,15 +4978,26 @@ function prConclusoes(res) {
   const r = prResumo(res), F = concFmt, R = id => prRotulo(res, id);
   const out = [];
   const nDiv = PR_DIVERGENCIAS.reduce((s, k) => s + r[k].qtd, 0);
-  out.push(`${res.itens} itens de imposto em ${res.guias} guias (${concDataBR(res.periodo.ini)} a ${concDataBR(res.periodo.fim)}) × ${res.debitos} débitos em ${res.contas.length} conta(s): ${r.ok.qtd} ok, ${nDiv} divergência(s).`);
-  const semDeb = r.semDebito.qtd + r.valor.qtd + r.data.qtd + r.guia.qtd;
-  out.push(semDeb ? `Há ${r.semDebito.qtd} pagamento(s) sem débito nos razões (${F(r.semDebito.pag)}), ${r.valor.qtd} com valor diferente, ${r.data.qtd} com data diferente e ${r.guia.qtd} guia(s) com soma diferente.`
-    : 'Todo item de imposto pago tem o débito correspondente nos razões, com o mesmo valor e a mesma data, e as somas das guias conferem.');
+  const nAv = PR_AVISOS.reduce((s, k) => s + r[k].qtd, 0);
+  out.push(`${res.itens} itens de imposto em ${res.guias} guias (${concDataBR(res.periodo.ini)} a ${concDataBR(res.periodo.fim)}) × ${res.debitos} débitos em ${res.contas.length} conta(s): ${r.ok.qtd} ok, ${nDiv} divergência(s), ${nAv} aviso(s).`);
+  if (res.rodape.lido != null) out.push(res.rodape.lido === res.rodape.soma ? `A soma dos itens de imposto (${F(res.rodape.soma)}) confere com o rodapé "Impostos" do relatório.`
+    : `ATENÇÃO: a soma dos itens de imposto (${F(res.rodape.soma)}) não confere com o rodapé "Impostos" do relatório (${F(res.rodape.lido)}): o arquivo pode estar incompleto.`);
+  const semDeb = r.semDebito.qtd + r.valor.qtd + r.guia.qtd;
+  out.push(semDeb ? `Há ${r.semDebito.qtd} pagamento(s) sem débito nos razões (${F(r.semDebito.pag)}), ${r.valor.qtd} com valor diferente e ${r.guia.qtd} guia(s) com soma diferente.`
+    : 'Todo item de imposto pago tem o débito correspondente nos razões, com o mesmo valor, e as somas das guias conferem.');
+  if (r.data.qtd) {
+    const dias = res.linhas.filter(l => l.sit === 'data').map(l => l.dias);
+    out.push(`Aviso: ${r.data.qtd} item(ns) com data do relatório diferente da data do razão (de ${Math.min(...dias)} a ${Math.max(...dias)} dia(s)).`);
+  }
+  if (r.semImposto.qtd) out.push(`Aviso: ${r.semImposto.qtd} débito(s) dos razões foram pagos no relatório sem o campo Imposto preenchido (${F(r.semImposto.razao)}; credor: ${[...new Set(res.linhas.filter(l => l.sit === 'semImposto').map(l => l.credor))].join(', ')}).`);
   if (r.semPagamento.qtd) out.push(`${r.semPagamento.qtd} débito(s) dos razões não estão no relatório de pagamentos (${F(r.semPagamento.razao)}).`);
   const trocados = res.linhas.filter(l => l.sit === 'contaTrocada');
   prGrupos(trocados).forEach(g => out.push(`${g.qtd} recolhimento(s) de ${R(g.para)} foram debitados em ${R(g.de)} (${F(g.valor)}).`));
   if (res.ajustes.length) out.push(`Ajustes entre contas já lançados: ${res.ajustes.map(a => `${a.lanc} (${concDataBR(a.data)}, ${F(a.valor)}, de ${R(a.de)} para ${R(a.para)})`).join('; ')}.`);
-  res.ajustes.filter(a => a.naoExplicado).forEach(a => out.push(`O ajuste ${a.lanc} leva ${F(a.naoExplicado)} que não vêm de recolhimento trocado do relatório (correção de outra natureza: fica nas contas).`));
+  res.ajustes.filter(a => a.tipo === 'retencao').forEach(a => out.push(`O ajuste ${a.lanc} move a retenção ${a.retencao.lanc} (${concDataBR(a.retencao.data)}, ${F(a.valor)}) de ${R(a.para)} para ${R(a.de)}; na conciliação vale na data da retenção original.`));
+  res.ajustes.filter(a => a.tipo === 'outro' && a.naoExplicado).forEach(a => out.push(`O ajuste ${a.lanc} leva ${F(a.naoExplicado)} que não vêm de recolhimento trocado do relatório nem de retenção identificada (fica nas contas como está).`));
+  const mult = res.corrigidas.flatMap(c => c.pares.filter(p => p.multiplo).map(p => ({ c, p })));
+  if (mult.length) out.push(`${mult.length} recolhimento(s) quitam duas retenções de uma vez: ${mult.map(({ c, p }) => `${p.d.lanc} (${F(p.valor)} = ${p.cs.map(x => F(x.valor)).join(' + ')}, ${c.rotulo})`).join('; ')}.`);
   if (res.pendencias.length) res.pendencias.forEach(p => out.push(`PENDENTE: reclassificar ${F(p.valor)} de ${R(p.de)} para ${R(p.para)} (D ${R(p.para)} / C ${R(p.de)}), ${p.itens.length} recolhimento(s)${p.exatos ? '' : ' candidatos (a soma não bate exatamente com o valor)'}.`));
   else if (trocados.length) out.push('Os ajustes lançados cobrem todos os recolhimentos debitados na conta errada.');
   prGrupos(res.linhas.filter(l => l.sit === 'parTrocado')).forEach(g => out.push(`${g.qtd} retenção(ões) e recolhimento(s) de ${R(g.para)} estão lançados em ${R(g.de)} (${F(g.valor)}): o saldo não muda, mas o imposto está classificado na conta errada; reclassificar os pares.`));
@@ -4933,6 +5013,13 @@ function prConclusoes(res) {
   return out;
 }
 
+function prLeituraAjuste(res, a) {
+  const R = id => prRotulo(res, id);
+  if (a.tipo === 'retencao') return `Move a retenção ${a.retencao.lanc} (${concDataBR(a.retencao.data)}) de ${R(a.para)} para ${R(a.de)}.`;
+  if (a.tipo === 'recolhimento') return `Move recolhimento(s) de ${R(a.de)} para ${R(a.para)}.`;
+  return 'Ajuste de outra natureza (não ligado a recolhimento trocado nem a retenção identificada).';
+}
+
 function prRender(res) {
   const r = prResumo(res);
   const div = res.linhas.filter(l => PR_DIVERGENCIAS.includes(l.sit));
@@ -4946,6 +5033,7 @@ function prRender(res) {
       <div><span>${res.itens}</span>itens de imposto</div>
       <div class="conc-k-ok"><span>${r.ok.qtd}</span>ok</div>
       <div class="${div.length ? 'conc-k-falta' : 'conc-k-ok'}"><span>${div.length}</span>divergências</div>
+      <div><span>${res.linhas.filter(l => PR_AVISOS.includes(l.sit)).length}</span>avisos</div>
       <div><span>${res.ajustes.length}</span>ajustes entre contas</div>
     </div>
     <table class="conc-table"><thead><tr><th>Situação</th><th class="num">Qtd</th><th class="num">Σ valor pago</th><th class="num">Σ valor no razão</th></tr></thead><tbody>
@@ -4956,9 +5044,9 @@ function prRender(res) {
   </div>`;
   if (res.ajustes.length || res.pendencias.length) {
     html += `<div class="card"><h3>Ajustes entre contas e reclassificações pendentes</h3>
-      <table class="conc-table"><thead><tr><th>Nº lançamento</th><th>Data</th><th>Sai de (crédito)</th><th>Vai para (débito)</th><th class="num">Valor</th><th class="num">Desfaz recolhimento trocado</th><th class="num">Outro ajuste</th><th>Histórico</th></tr></thead><tbody>
+      <table class="conc-table"><thead><tr><th>Nº lançamento</th><th>Data</th><th>Crédito em</th><th>Débito em</th><th class="num">Valor</th><th class="num">Desfaz recolhimento trocado</th><th class="num">Outro ajuste</th><th>Histórico / leitura</th></tr></thead><tbody>
       ${res.ajustes.map(a => `<tr class="${a.naoExplicado ? '' : 'conc-tr-ok'}"><td><b>${concEsc(a.lanc)}</b></td><td>${fmtD(a.data)}</td><td>${R(a.de)}</td><td>${R(a.para)}</td>
-        <td class="num">${concFmt(a.valor)}</td><td class="num">${concFmt(a.explicado)}</td><td class="num">${concFmt(a.naoExplicado)}</td><td class="conc-hist">${concEsc(a.hist)}</td></tr>`).join('')}
+        <td class="num">${concFmt(a.valor)}</td><td class="num">${concFmt(a.explicado)}</td><td class="num">${concFmt(a.naoExplicado)}</td><td class="conc-hist">${concEsc(a.hist)}<br><i>${concEsc(prLeituraAjuste(res, a))}</i></td></tr>`).join('')}
       ${res.pendencias.map(p => `<tr class="conc-tr-falta"><td><span class="conc-tag-falta">pendente</span></td><td></td><td>${R(p.de)}</td><td>${R(p.para)}</td>
         <td class="num"><b>${concFmt(p.valor)}</b></td><td colspan="3">${p.itens.length} recolhimento(s): ${p.itens.map(l => concEsc(l.lanc)).join(', ')}</td></tr>`).join('')}
       </tbody></table></div>`;
@@ -4968,6 +5056,13 @@ function prRender(res) {
     ${res.corrigidas.map(c => `<tr class="${c.fecha ? 'conc-tr-ok' : 'conc-tr-falta'}"><td>${concEsc(c.rotulo)}</td>${dcCelulasSaldo(c).replace(/✖ confira/, c.cobre.length ? '✔ fecha (ajuste ' + concEsc(c.cobre.map(a => a.lanc).join(', ')) + ')' : '✖ confira')}
       <td class="num">${c.abertos.length}</td><td class="num">${concFmt(c.abertos.reduce((s, l) => s + l.valor, 0))}</td></tr>`).join('')}
     </tbody></table></div></div>`;
+  const av = res.linhas.filter(l => PR_AVISOS.includes(l.sit));
+  if (av.length) {
+    html += `<div class="card"><h3>Avisos (${av.length})</h3><div style="overflow-x:auto"><table class="conc-table"><thead><tr><th>Aviso</th><th>Nº lançamento</th><th>Data no relatório</th><th>Data no razão</th><th class="num">Dias</th><th>Guia</th><th>Imposto</th><th>Credor</th><th class="num">Valor</th><th>Conta no razão</th></tr></thead><tbody>
+      ${av.map(l => `<tr><td>${PR_SIT[l.sit]}</td><td><b>${concEsc(l.lanc)}</b></td><td>${fmtD(l.dataPag)}</td><td>${fmtD(l.dataRazao)}</td><td class="num">${l.dias || ''}</td>
+        <td>${concEsc(l.guia)}</td><td>${concEsc(l.imposto)}</td><td class="conc-hist">${concEsc(l.credor)}</td><td class="num">${fmtV(l.valorRazao)}</td><td>${concEsc(l.conta)}</td></tr>`).join('')}
+    </tbody></table></div></div>`;
+  }
   html += `<div class="card"><h3>Divergências (${div.length})</h3>
     ${div.length ? `<div style="overflow-x:auto"><table class="conc-table"><thead><tr><th>Situação</th><th>Nº lançamento</th><th>Data pagto</th><th>Guia</th><th>Imposto</th><th>Credor</th><th class="num">Valor pago</th>
       <th>Conta no razão</th><th>Conta certa</th><th class="num">Valor no razão</th><th>Data no razão</th><th>Crédito (retenção)</th><th>Reclassificação</th></tr></thead><tbody>
@@ -4993,9 +5088,10 @@ function prExportar() {
   const r = prResumo(res);
   const resumo = [['Situação', 'Qtd', 'Σ valor pago', 'Σ valor no razão']];
   Object.keys(PR_SIT).forEach(k => resumo.push([PR_SIT[k], r[k].qtd, v(r[k].pag), v(r[k].razao)]));
+  if (res.rodape.lido != null) resumo.push([], ['Rodapé "Impostos" do relatório', '', v(res.rodape.lido)], ['Σ itens de imposto lidos', '', v(res.rodape.soma)]);
   ap(resumo, 'Resumo');
-  ap([['Nº lançamento', 'Data', 'Sai de (crédito)', 'Vai para (débito)', 'Valor', 'Desfaz recolhimento trocado', 'Outro ajuste', 'Histórico'],
-    ...res.ajustes.map(a => [a.lanc, D(a.data), R(a.de), R(a.para), v(a.valor), v(a.explicado), v(a.naoExplicado), a.hist])], 'Ajustes entre contas');
+  ap([['Nº lançamento', 'Data', 'Crédito em', 'Débito em', 'Valor', 'Desfaz recolhimento trocado', 'Outro ajuste', 'Histórico', 'Leitura'],
+    ...res.ajustes.map(a => [a.lanc, D(a.data), R(a.de), R(a.para), v(a.valor), v(a.explicado), v(a.naoExplicado), a.hist, prLeituraAjuste(res, a)])], 'Ajustes entre contas');
   const pend = [['Situação', 'Conta atual', 'Conta certa', 'Lançamento sugerido', 'Nº lançamento', 'Data', 'Imposto', 'Credor', 'Processo', 'Valor', 'Crédito (retenção)', 'Data do crédito']];
   res.pendencias.forEach(p => {
     pend.push(['Pendente (total)', R(p.de), R(p.para), `D ${R(p.para)} / C ${R(p.de)}`, '', '', '', '', '', v(p.valor), '', '']);
@@ -5015,6 +5111,7 @@ function prExportar() {
     l.conta, l.contaCerta, v(l.valorRazao), D(l.dataRazao), l.registro, l.hist,
     l.credito ? l.credito.lanc : '', l.credito ? D(l.credito.data) : '', l.credito ? l.credito.conta : '', l.reclass || (l.sit === 'parTrocado' ? 'reclassificar o par' : '')];
   ap([cab, ...res.linhas.filter(l => PR_DIVERGENCIAS.includes(l.sit)).map(linha)], 'Divergências');
+  ap([cab, ...res.linhas.filter(l => PR_AVISOS.includes(l.sit)).map(linha)], 'Avisos');
   ap([cab, ...res.linhas.map(linha)], 'Todos');
   const ano = res.periodo.ini ? (res.periodo.ini.slice(0, 4) === res.periodo.fim.slice(0, 4) ? res.periodo.ini.slice(0, 4) : res.periodo.ini.slice(0, 4) + '-' + res.periodo.fim.slice(0, 4)) : '';
   XLSX.writeFile(wb, concNomeArquivo(['Conciliacao_Pagamentos_x_Razao', ano]));
