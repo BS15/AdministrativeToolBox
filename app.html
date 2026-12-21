@@ -105,6 +105,10 @@
     #panel-pix, body.standalone #panel-pix { max-width: 1280px; }
     #panel-debcred, body.standalone #panel-debcred { max-width: 1280px; }
     #panel-debcred .card h3 { font-size: 0.9rem; color: #003366; margin: 1.1rem 0 0.4rem; }
+    #panel-cosirf, body.standalone #panel-cosirf { max-width: 1280px; }
+    #panel-cosirf .card h3 { font-size: 0.9rem; color: #003366; margin: 1.1rem 0 0.4rem; }
+    .cs-arquivos { display: grid; grid-template-columns: max-content 1fr; gap: 0.35rem 0.8rem; align-items: center; margin: 0.6rem 0; }
+    .cs-arquivos label { margin: 0; }
     .pix-code { font-family: ui-monospace, Consolas, monospace; font-size: 0.72rem; word-break: break-all; max-width: 520px; }
     .pix-copy { font-size: 0.72rem; padding: 0.15rem 0.5rem; cursor: pointer; border: 1px solid #ccd5e0; background: #fff; border-radius: 4px; }
   </style>
@@ -124,6 +128,7 @@
   <a href="./conciliacao-pagamentos.html">Standalone: Conciliação de Pagamentos</a>
   <a href="./pix-copia-e-cola.html">Standalone: Pix Copia e Cola</a>
   <a href="./conciliacao-debito-credito.html">Standalone: Conciliação Débito × Crédito</a>
+  <a href="./conciliacao-cosirf.html">Standalone: Impostos Federais (COSIRF)</a>
 </div>
 
 <div class="tabs">
@@ -134,6 +139,7 @@
   <button class="tab-btn" onclick="switchTab('conciliacao', this)">Conciliação de Pagamentos</button>
   <button class="tab-btn" onclick="switchTab('pix', this)">Pix Copia e Cola → Excel</button>
   <button class="tab-btn" onclick="switchTab('debcred', this)">Conciliação Débito × Crédito</button>
+  <button class="tab-btn" onclick="switchTab('cosirf', this)">Impostos Federais (COSIRF)</button>
 </div>
 
 <!-- ── PAINEL SISCAC ───────────────────────────────────────────────── -->
@@ -414,13 +420,34 @@
   <div id="dc-result"></div>
 </div>
 
+<!-- ── PAINEL IMPOSTOS FEDERAIS (COSIRF) ───────────────────────────────── -->
+<div id="panel-cosirf" class="panel">
+  <div class="card">
+    <h2>Conciliação de Impostos Federais Retidos (COSIRF)</h2>
+    <label>Razões (.csv exportados do sistema contábil), um por conta</label>
+    <div class="cs-arquivos">
+      <label for="cs-file-irrf">COSIRF - IRRF A RECOLHER</label><input type="file" id="cs-file-irrf" accept=".csv,.txt" />
+      <label for="cs-file-csll">COSIRF - CSLL A RECOLHER</label><input type="file" id="cs-file-csll" accept=".csv,.txt" />
+      <label for="cs-file-cofins">COSIRF - COFINS A RECOLHER</label><input type="file" id="cs-file-cofins" accept=".csv,.txt" />
+      <label for="cs-file-pis">COSIRF - PIS A RECOLHER</label><input type="file" id="cs-file-pis" accept=".csv,.txt" />
+      <label for="cs-file-agreg">COSIRF - IRRF/COFINS/CSLL/PIS A RECOLHER</label><input type="file" id="cs-file-agreg" accept=".csv,.txt" />
+    </div>
+    <label>Em cada conta, casa cada débito com um, e só um, crédito de mesmo valor (e vice-versa), em ordem cronológica. Aponta os lançamentos que ficarem sem par, com conta, nº do lançamento, registro contábil e valor.</label>
+    <button class="run-btn" id="cs-btn" onclick="runCosirf()">Conciliar impostos federais</button>
+    <div id="cs-status" class="status-box"></div>
+    <div id="cs-download"></div>
+  </div>
+
+  <div id="cs-result"></div>
+</div>
+
 <footer>AdministrativeToolBox · uso interno</footer>
 
 <script>
 // ═══════════════════════════════════════════════════════════════════════════
 // UI helpers
 // ═══════════════════════════════════════════════════════════════════════════
-const APP_NAMES = ['siscac', 'reinf', 'diarias', 'boleto', 'conciliacao', 'pix', 'debcred'];
+const APP_NAMES = ['siscac', 'reinf', 'diarias', 'boleto', 'conciliacao', 'pix', 'debcred', 'cosirf'];
 const APP_TITLES = {
   siscac: 'Payments Report Extraction (SISCAC)',
   reinf: 'EFD-Reinf XML Generator',
@@ -429,6 +456,7 @@ const APP_TITLES = {
   conciliacao: 'Conciliação de Pagamentos',
   pix: 'Pix Copia e Cola → Excel',
   debcred: 'Conciliação Débito × Crédito',
+  cosirf: 'Impostos Federais (COSIRF)',
 };
 
 function parseHashParams() {
@@ -4173,6 +4201,173 @@ async function runDebitoCredito() {
     console.error(e);
     document.getElementById('dc-result').innerHTML = '';
     setStatus('dc', 'error', 'Erro: ' + e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+</script>
+<script>
+// ═══════════════════════════════════════════════════════════════════════════
+// Conciliação de Impostos Federais Retidos (COSIRF)
+//
+// Recebe os razões das 5 contas COSIRF (IRRF, CSLL, COFINS, PIS e a agregada
+// IRRF/COFINS/CSLL/PIS) e casa cada débito com um, e só um, crédito de mesmo
+// valor, em ordem cronológica, como a Conciliação Débito × Crédito, dentro de
+// cada conta. O resultado das 5 contas sai num relatório e numa planilha só.
+// Reaproveita dcLerRazao, dcConciliarConta e dcChaveLanc (Débito × Crédito) e
+// os auxiliares conc* da Conciliação de Pagamentos. Valores em centavos.
+// ═══════════════════════════════════════════════════════════════════════════
+
+const CS_CONTAS = [
+  { id: 'irrf', nome: 'COSIRF - IRRF A RECOLHER' },
+  { id: 'csll', nome: 'COSIRF - CSLL A RECOLHER' },
+  { id: 'cofins', nome: 'COSIRF - COFINS A RECOLHER' },
+  { id: 'pis', nome: 'COSIRF - PIS A RECOLHER' },
+  { id: 'agreg', nome: 'COSIRF - IRRF/COFINS/CSLL/PIS A RECOLHER' },
+];
+
+let csUltimoResultado = null;
+
+function csRotuloConta(c) {
+  return [c.numero, c.descricao].filter(Boolean).join(' · ') || c.slot;
+}
+
+function csConciliar(contas) {
+  contas.forEach(c => c.lancamentos.forEach(l => { l.conta = csRotuloConta(c); }));
+  const grupos = contas.map(dcConciliarConta);
+  const pares = grupos.flatMap(g => g.pares);
+  const semPar = grupos.flatMap(g => g.semPar);
+  const ord = (a, b) => a.data.localeCompare(b.data) || dcChaveLanc(a).localeCompare(dcChaveLanc(b)) || a.tipo.localeCompare(b.tipo);
+  semPar.sort(ord);
+
+  const soma = (lista, t) => lista.filter(l => l.tipo === t).reduce((s, l) => s + l.valor, 0);
+  const resumo = contas.map(c => {
+    const sp = semPar.filter(l => l.conta === csRotuloConta(c));
+    return {
+      conta: csRotuloConta(c), slot: c.slot, saldoAnterior: c.saldoAnterior,
+      qtdDeb: c.lancamentos.filter(l => l.tipo === 'D').length,
+      qtdCred: c.lancamentos.filter(l => l.tipo === 'C').length,
+      somaDeb: soma(c.lancamentos, 'D'), somaCred: soma(c.lancamentos, 'C'),
+      totalDeb: c.totalDeb, totalCred: c.totalCred,
+      semParDeb: sp.filter(l => l.tipo === 'D').length, semParCred: sp.filter(l => l.tipo === 'C').length,
+      somaSemParDeb: soma(sp, 'D'), somaSemParCred: soma(sp, 'C'),
+    };
+  });
+  return { contas: resumo, pares, semPar };
+}
+
+function csRender(res) {
+  const tot = k => res.contas.reduce((s, r) => s + r[k], 0);
+  const pendD = res.semPar.filter(l => l.tipo === 'D').length;
+  const pendC = res.semPar.length - pendD;
+  let html = `<div class="card"><h2>Resumo das 5 contas COSIRF</h2>
+    <div class="conc-kpis">
+      <div><span>${tot('qtdDeb')}</span>débitos</div>
+      <div><span>${tot('qtdCred')}</span>créditos</div>
+      <div class="conc-k-ok"><span>${res.pares.length}</span>pares débito × crédito</div>
+      <div class="${pendD ? 'conc-k-falta' : 'conc-k-ok'}"><span>${pendD}</span>débitos sem crédito</div>
+      <div class="${pendC ? 'conc-k-falta' : 'conc-k-ok'}"><span>${pendC}</span>créditos sem débito</div>
+    </div>
+    <table class="conc-table"><thead><tr><th>Conta</th><th class="num">Débitos</th><th class="num">Créditos</th><th class="num">Σ débitos</th><th class="num">Σ créditos</th>
+      <th class="num">Sem par (D)</th><th class="num">Sem par (C)</th><th class="num">Σ sem par (C − D)</th><th>Totais do relatório</th><th class="num">Saldo anterior</th></tr></thead><tbody>
+      ${res.contas.map(r => {
+        const totOk = (r.totalDeb == null || r.totalDeb === r.somaDeb) && (r.totalCred == null || r.totalCred === r.somaCred);
+        return `<tr class="${r.semParDeb + r.semParCred ? 'conc-tr-falta' : 'conc-tr-ok'}"><td>${concEsc(r.conta)}</td>
+          <td class="num">${r.qtdDeb}</td><td class="num">${r.qtdCred}</td>
+          <td class="num">${concFmt(r.somaDeb)}</td><td class="num">${concFmt(r.somaCred)}</td>
+          <td class="num">${r.semParDeb}</td><td class="num">${r.semParCred}</td>
+          <td class="num">${concFmt(r.somaSemParCred - r.somaSemParDeb)}</td>
+          <td>${r.totalDeb == null ? '—' : totOk ? '✔ confere' : '✖ não confere'}</td>
+          <td class="num">${r.saldoAnterior == null ? '' : concFmt(r.saldoAnterior)}</td></tr>`;
+      }).join('')}
+      <tr class="conc-total"><td>Total</td><td class="num">${tot('qtdDeb')}</td><td class="num">${tot('qtdCred')}</td>
+        <td class="num">${concFmt(tot('somaDeb'))}</td><td class="num">${concFmt(tot('somaCred'))}</td>
+        <td class="num">${pendD}</td><td class="num">${pendC}</td>
+        <td class="num">${concFmt(tot('somaSemParCred') - tot('somaSemParDeb'))}</td><td></td><td></td></tr>
+    </tbody></table>
+    <p class="conc-sub">O saldo anterior de cada conta (retenções de períodos anteriores) pode explicar débitos sem crédito no início do período.</p>
+  </div>`;
+
+  html += `<div class="card"><h3>Lançamentos sem par (${res.semPar.length})</h3>
+    ${res.semPar.length ? `<table class="conc-table"><thead><tr><th>Conta</th><th>Data</th><th>Nº do lançamento</th><th>Registro contábil</th><th>D/C</th><th class="num">Valor</th><th>Histórico</th></tr></thead><tbody>
+      ${res.semPar.map(l => `<tr class="conc-tr-falta"><td>${concEsc(l.conta)}</td><td>${concDataBR(l.data)}</td><td><b>${concEsc(l.lanc)}</b></td><td>${concEsc(l.reg)}</td>
+        <td>${l.tipo === 'D' ? 'Débito' : 'Crédito'}</td><td class="num"><b>${concFmt(l.valor)}</b></td>
+        <td class="conc-hist">${concEsc(l.hist)}</td></tr>`).join('')}
+    </tbody></table>` : '<p class="conc-sub">Nenhum: todo débito tem um crédito de mesmo valor e vice-versa.</p>'}
+
+    <details><summary><h3 style="display:inline">Pares encontrados (${res.pares.length})</h3></summary>
+    <table class="conc-table"><thead><tr><th>Conta</th><th class="num">Valor</th><th>Débito: data</th><th>Lançamento</th><th>Registro</th><th>Crédito: data</th><th>Lançamento</th><th>Registro</th><th class="num">Dias</th></tr></thead><tbody>
+      ${res.pares.map(p => `<tr><td>${concEsc(p.d.conta)}</td><td class="num">${concFmt(p.valor)}</td>
+        <td>${concDataBR(p.d.data)}</td><td>${concEsc(p.d.lanc)}</td><td>${concEsc(p.d.reg)}</td>
+        <td>${concDataBR(p.c.data)}</td><td>${concEsc(p.c.lanc)}</td><td>${concEsc(p.c.reg)}</td><td class="num">${p.dias}</td></tr>`).join('')}
+    </tbody></table></details>
+  </div>`;
+  document.getElementById('cs-result').innerHTML = html;
+}
+
+function csExportar() {
+  const res = csUltimoResultado;
+  if (!res) return;
+  const v = c => c == null ? null : c / 100;
+  const wb = XLSX.utils.book_new();
+
+  const resumo = [['Conta', 'Débitos', 'Créditos', 'Σ débitos', 'Σ créditos', 'Débitos sem par', 'Créditos sem par',
+    'Σ débitos sem par', 'Σ créditos sem par', 'Totais do relatório (D)', 'Totais do relatório (C)', 'Saldo anterior']];
+  res.contas.forEach(r => resumo.push([r.conta, r.qtdDeb, r.qtdCred, v(r.somaDeb), v(r.somaCred), r.semParDeb, r.semParCred,
+    v(r.somaSemParDeb), v(r.somaSemParCred), v(r.totalDeb), v(r.totalCred), v(r.saldoAnterior)]));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(resumo), 'Resumo');
+
+  const sp = [['Conta', 'Data', 'Nº do lançamento', 'Registro contábil', 'D/C', 'Valor', 'Histórico']];
+  res.semPar.forEach(l => sp.push([l.conta, concDataBR(l.data), l.lanc, l.reg, l.tipo === 'D' ? 'Débito' : 'Crédito', v(l.valor), l.hist]));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sp), 'Sem par');
+
+  const pr = [['Conta', 'Valor', 'Data débito', 'Lançamento débito', 'Registro débito',
+    'Data crédito', 'Lançamento crédito', 'Registro crédito', 'Dias entre']];
+  res.pares.forEach(p => pr.push([p.d.conta, v(p.valor), concDataBR(p.d.data), p.d.lanc, p.d.reg,
+    concDataBR(p.c.data), p.c.lanc, p.c.reg, p.dias]));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(pr), 'Pares');
+
+  XLSX.writeFile(wb, 'conciliacao_cosirf.xlsx');
+}
+
+async function runCosirf() {
+  const btn = document.getElementById('cs-btn');
+  document.getElementById('cs-download').innerHTML = '';
+  const escolhidos = CS_CONTAS.map(c => ({ ...c, file: document.getElementById('cs-file-' + c.id).files[0] }));
+  const faltam = escolhidos.filter(c => !c.file).map(c => c.nome);
+  if (faltam.length === CS_CONTAS.length) { setStatus('cs', 'error', 'Selecione os razões (.csv) das contas COSIRF.'); return; }
+  btn.disabled = true;
+  try {
+    setStatus('cs', 'info', 'Lendo os razões...');
+    const contas = [];
+    for (const c of escolhidos.filter(x => x.file)) {
+      let lidas;
+      try { lidas = dcLerRazao(concDecodificar(await c.file.arrayBuffer())); }
+      catch (e) { throw new Error(`${c.nome} (${c.file.name}): ${e.message}`); }
+      lidas.forEach(x => contas.push({ ...x, slot: c.nome }));
+    }
+    if (!contas.length) throw new Error('Nenhum lançamento com débito ou crédito foi encontrado nos razões.');
+    const vistos = new Set();
+    for (const c of contas) {
+      if (c.numero && vistos.has(c.numero)) throw new Error(`A conta ${c.numero} veio em mais de um arquivo.`);
+      vistos.add(c.numero);
+    }
+    const res = csConciliar(contas);
+    csUltimoResultado = res;
+    csRender(res);
+    const lanc = res.contas.reduce((s, r) => s + r.qtdDeb + r.qtdCred, 0);
+    setStatus('cs', res.semPar.length ? 'info' : 'ok',
+      `${lanc} lançamentos lidos em ${contas.length} conta(s): ${res.pares.length} pares débito × crédito. ` +
+      (res.semPar.length ? `${res.semPar.length} lançamento(s) sem par apontado(s) abaixo.` : 'Nenhum lançamento sem par.') +
+      (faltam.length ? ` Sem arquivo: ${faltam.join('; ')}.` : ''));
+    if (typeof XLSX !== 'undefined') {
+      document.getElementById('cs-download').innerHTML =
+        '<a href="#" class="download-link" onclick="csExportar(); return false;">⬇ Baixar resultado (.xlsx)</a>';
+    }
+  } catch (e) {
+    console.error(e);
+    document.getElementById('cs-result').innerHTML = '';
+    setStatus('cs', 'error', 'Erro: ' + e.message);
   } finally {
     btn.disabled = false;
   }
