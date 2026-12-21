@@ -414,7 +414,7 @@
     <h2>Conciliação de Impostos</h2>
     <p>Confere as contas de impostos retidos a recolher no razão contábil (.csv). Em cada conta, o <b>crédito</b> é a retenção lançada e o <b>débito</b> é o recolhimento (DARF/GPS/guia). As regras são as mesmas nas duas abas:</p>
     <ul>
-      <li><b>Débito × crédito:</b> cada débito quita um, e só um, crédito de mesmo valor lançado <b>antes</b> dele, começando pelo mais antigo em aberto.</li>
+      <li><b>Débito × crédito:</b> cada débito quita um, e só um, crédito de mesmo valor lançado <b>antes</b> dele (data anterior ou, no mesmo dia, nº de lançamento menor), começando pelo mais antigo em aberto.</li>
       <li><b>Sem par:</b> débito sem crédito anterior (em regra, recolhimento de retenção do exercício anterior) e crédito não recolhido (em regra, retenções do fim do período) são listados um a um, com nº do lançamento, registro contábil e valor.</li>
       <li><b>Saldo anterior:</b> os débitos sem crédito anterior devem somar o saldo anterior da conta (retenções do exercício anterior ainda não recolhidas, incluídas as de restos a pagar). A diferença aparece em destaque.</li>
     </ul>
@@ -4010,7 +4010,7 @@ async function runPixExtraction() {
 // Lê o razão (.csv, mesmo relatório da Conciliação de Pagamentos) e, dentro de
 // cada conta, casa cada lançamento a débito com um, e só um, lançamento a
 // crédito de mesmo valor, e vice-versa. Cada débito quita o crédito de mesmo
-// valor mais antigo ainda em aberto lançado em data anterior à dele (data,
+// valor mais antigo ainda em aberto lançado antes dele (data;
 // depois nº do lançamento). O que sobra fica sem par e é apontado com nº do lançamento,
 // registro contábil e valor.
 // Reaproveita os auxiliares concParseCsv, concDecodificar, concCentavos,
@@ -4111,14 +4111,16 @@ function dcConciliarConta(conta) {
   const pares = [], semPar = [];
   for (const [valor, g] of porValor) {
     // Cada débito (baixa) quita o crédito de mesmo valor mais antigo ainda em
-    // aberto, desde que lançado em data anterior à do débito. Débito sem
+    // aberto, desde que lançado antes do débito (data; no mesmo dia, nº do
+    // lançamento). Débito sem
     // crédito anterior fica sem par (em geral quita o saldo anterior); crédito
     // não quitado fica sem par (em geral ainda a recolher no fim do período).
     const cron = (a, b) => a.data.localeCompare(b.data) || dcChaveLanc(a).localeCompare(dcChaveLanc(b));
     g.D.sort(cron); g.C.sort(cron);
     let ic = 0;
     for (const d of g.D) {
-      if (ic < g.C.length && g.C[ic].data < d.data) {
+      // "Antes" = data anterior ou, no mesmo dia, nº de lançamento menor.
+      if (ic < g.C.length && cron(g.C[ic], d) < 0) {
         const c = g.C[ic++];
         pares.push({ valor, d, c, dias: concDiasEntre(c.data, d.data) });
       } else {
