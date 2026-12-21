@@ -53,8 +53,8 @@ O que faz:
 
 Confere, no razão de uma conta (ex.: INSS a recolher), se cada débito tem um, e só um, crédito de mesmo valor, e vice-versa (relação biunívoca). Entrada: o mesmo razão em CSV da Conciliação de Pagamentos (colunas Data, Histórico, Número do Lançamento, Registro Contábil, Débito, Crédito).
 
-- O casamento é por valor exato, dentro de cada conta do relatório. Se houver mais de um candidato de mesmo valor, casa primeiro os pares de datas mais próximas (empate: nº do lançamento).
-- Lista os lançamentos **sem par** com data, nº do lançamento, registro contábil, débito/crédito, valor e histórico, e diz se não existe nenhum lançamento oposto com aquele valor ou se só sobrou por quantidade (ex.: 6 débitos e 5 créditos de 660,14).
+- O casamento é por valor exato, dentro de cada conta do relatório. Se houver mais de um candidato de mesmo valor, casa em ordem cronológica: o 1º débito com o 1º crédito, o 2º com o 2º, e assim por diante (data, depois nº do lançamento). Os que sobram são os mais recentes.
+- Lista os lançamentos **sem par** com data, nº do lançamento, registro contábil, débito/crédito, valor e histórico, um por linha.
 - Confere a soma lida com a linha "Totais" do relatório e mostra o saldo anterior, que explica débitos sem crédito no início do período (provisões do exercício anterior).
 - Os pares encontrados ficam numa lista recolhida na tela e na aba "Pares" do XLSX.
 
