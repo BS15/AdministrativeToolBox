@@ -411,7 +411,7 @@
     <h2>Conciliação Débito × Crédito do Razão</h2>
     <label>Razão (.csv exportado do sistema contábil)</label>
     <input type="file" id="dc-razao-file" accept=".csv,.txt" />
-    <label>Casa cada débito com um, e só um, crédito de mesmo valor (e vice-versa), dentro de cada conta. Aponta os lançamentos que ficarem sem par, com nº do lançamento, registro contábil e valor.</label>
+    <label>Casa cada débito com um, e só um, crédito de mesmo valor lançado antes dele (o mais antigo em aberto primeiro), dentro de cada conta. Aponta os lançamentos que ficarem sem par, com nº do lançamento, registro contábil e valor.</label>
     <button class="run-btn" id="dc-btn" onclick="runDebitoCredito()">Conciliar débitos e créditos</button>
     <div id="dc-status" class="status-box"></div>
     <div id="dc-download"></div>
@@ -432,7 +432,7 @@
       <label for="cs-file-pis">COSIRF - PIS A RECOLHER</label><input type="file" id="cs-file-pis" accept=".csv,.txt" />
       <label for="cs-file-agreg">COSIRF - IRRF/COFINS/CSLL/PIS A RECOLHER</label><input type="file" id="cs-file-agreg" accept=".csv,.txt" />
     </div>
-    <label>Em cada conta, casa cada débito com um, e só um, crédito de mesmo valor (e vice-versa), em ordem cronológica. Aponta os lançamentos que ficarem sem par, com conta, nº do lançamento, registro contábil e valor.</label>
+    <label>Em cada conta, casa cada débito com um, e só um, crédito de mesmo valor (e vice-versa), lançado antes dele (o mais antigo em aberto primeiro). Aponta os lançamentos que ficarem sem par, com conta, nº do lançamento, registro contábil e valor.</label>
     <button class="run-btn" id="cs-btn" onclick="runCosirf()">Conciliar impostos federais</button>
     <div id="cs-status" class="status-box"></div>
     <div id="cs-download"></div>
@@ -3980,9 +3980,9 @@ async function runPixExtraction() {
 //
 // Lê o razão (.csv, mesmo relatório da Conciliação de Pagamentos) e, dentro de
 // cada conta, casa cada lançamento a débito com um, e só um, lançamento a
-// crédito de mesmo valor, e vice-versa. Quando há mais de um candidato de mesmo
-// valor, casa em ordem cronológica: o 1º débito com o 1º crédito, o 2º com o
-// 2º etc. (data, depois nº do lançamento). O que sobra fica sem par e é apontado com nº do lançamento,
+// crédito de mesmo valor, e vice-versa. Cada débito quita o crédito de mesmo
+// valor mais antigo ainda em aberto lançado em data anterior à dele (data,
+// depois nº do lançamento). O que sobra fica sem par e é apontado com nº do lançamento,
 // registro contábil e valor.
 // Reaproveita os auxiliares concParseCsv, concDecodificar, concCentavos,
 // concData, concNorm, concEsc e concFmt da Conciliação de Pagamentos.
@@ -4081,16 +4081,22 @@ function dcConciliarConta(conta) {
 
   const pares = [], semPar = [];
   for (const [valor, g] of porValor) {
-    // Preferência cronológica: o 1º débito (por data e nº do lançamento) casa
-    // com o 1º crédito, o 2º com o 2º, e assim por diante. Sobram os últimos.
+    // Cada débito (baixa) quita o crédito de mesmo valor mais antigo ainda em
+    // aberto, desde que lançado em data anterior à do débito. Débito sem
+    // crédito anterior fica sem par (em geral quita o saldo anterior); crédito
+    // não quitado fica sem par (em geral ainda a recolher no fim do período).
     const cron = (a, b) => a.data.localeCompare(b.data) || dcChaveLanc(a).localeCompare(dcChaveLanc(b));
     g.D.sort(cron); g.C.sort(cron);
-    const n = Math.min(g.D.length, g.C.length);
-    for (let i = 0; i < n; i++) {
-      pares.push({ valor, d: g.D[i], c: g.C[i], dias: concDiasEntre(g.D[i].data, g.C[i].data) });
+    let ic = 0;
+    for (const d of g.D) {
+      if (ic < g.C.length && g.C[ic].data < d.data) {
+        const c = g.C[ic++];
+        pares.push({ valor, d, c, dias: concDiasEntre(c.data, d.data) });
+      } else {
+        semPar.push(d);
+      }
     }
-    g.D.slice(n).forEach(d => semPar.push(d));
-    g.C.slice(n).forEach(c => semPar.push(c));
+    g.C.slice(ic).forEach(c => semPar.push(c));
   }
   const ord = (a, b) => a.data.localeCompare(b.data) || dcChaveLanc(a).localeCompare(dcChaveLanc(b)) || a.tipo.localeCompare(b.tipo);
   semPar.sort(ord);
