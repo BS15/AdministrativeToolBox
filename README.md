@@ -56,7 +56,7 @@ O que faz:
 
 Confere contas de impostos retidos a recolher no razão (`.csv`, mesmo formato da Conciliação de Pagamentos: colunas Data, Histórico, Número do Lançamento, Registro Contábil, Débito, Crédito). Em cada conta, o **crédito** é a retenção lançada e o **débito** é o recolhimento. Cada conta é conciliada separadamente, com as mesmas regras nas duas abas:
 
-- **Débito × crédito:** casamento por valor exato. Cada débito quita o crédito de mesmo valor mais antigo ainda em aberto, desde que lançado em **data anterior** à do débito (data, depois nº do lançamento).
+- **Débito × crédito:** casamento por valor exato. Cada débito quita o crédito de mesmo valor mais antigo ainda em aberto, desde que lançado **antes** do débito: em data anterior ou, no mesmo dia, com nº de lançamento menor.
 - **Sem par:** débitos sem crédito anterior (em regra, recolhimentos de retenções do exercício anterior) e créditos não recolhidos (em regra, retenções do fim do período) são listados um a um, com data, nº do lançamento, registro contábil, valor e histórico.
 - **Saldo anterior:** os débitos sem crédito anterior devem somar o saldo anterior da conta (retenções do exercício anterior ainda não recolhidas; as de restos a pagar, pagos em janeiro, entram no recolhimento da competência de janeiro). A diferença aparece em destaque.
 - Confere a soma lida com a linha "Totais" do relatório. Os pares ficam numa lista recolhida na tela e na aba "Pares" do XLSX.
