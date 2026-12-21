@@ -4294,6 +4294,25 @@ function csRender(res) {
     <p class="conc-sub">O saldo anterior de cada conta (retenções de períodos anteriores) pode explicar débitos sem crédito no início do período.</p>
   </div>`;
 
+  // Regra do saldo anterior: os débitos sem crédito anterior no período são os
+  // recolhimentos de retenções de exercícios anteriores, então devem somar o
+  // saldo anterior. A diferença aponta débitos que não são nem uma coisa nem
+  // outra (ajustes, lançamentos indevidos, retenções lançadas noutra conta).
+  html += `<div class="card"><h3>Saldo anterior × débitos sem crédito anterior</h3>
+    <table class="conc-table"><thead><tr><th>Conta</th><th class="num">Saldo anterior</th><th class="num">Débitos sem crédito anterior</th>
+      <th class="num">Σ débitos sem crédito anterior</th><th class="num">Diferença</th><th></th></tr></thead><tbody>
+      ${res.contas.map(r => {
+        const dif = r.somaSemParDeb - (r.saldoAnterior || 0);
+        return `<tr class="${dif ? 'conc-tr-falta' : 'conc-tr-ok'}"><td>${concEsc(r.conta)}</td>
+          <td class="num">${r.saldoAnterior == null ? '—' : concFmt(r.saldoAnterior)}</td>
+          <td class="num">${r.semParDeb}</td><td class="num">${concFmt(r.somaSemParDeb)}</td>
+          <td class="num"><b>${concFmt(dif)}</b></td>
+          <td>${dif === 0 ? '✔ fecha' : dif > 0 ? '✖ débitos a mais: há débitos sem crédito que não quitam o saldo anterior' : '✖ débitos a menos: parte do saldo anterior não foi recolhida no período'}</td></tr>`;
+      }).join('')}
+    </tbody></table>
+    <p class="conc-sub">Crédito = retenção lançada; débito = recolhimento. Os débitos sem crédito anterior de mesmo valor no período devem ser os recolhimentos das retenções que ficaram no saldo anterior (em regra, recolhidas em janeiro; as retenções de restos a pagar, pagos em janeiro, entram no recolhimento da competência de janeiro). Se a diferença não for zero, confira os débitos sem par da lista abaixo.</p>
+  </div>`;
+
   html += `<div class="card"><h3>Lançamentos sem par (${res.semPar.length})</h3>
     ${res.semPar.length ? `<table class="conc-table"><thead><tr><th>Conta</th><th>Data</th><th>Nº do lançamento</th><th>Registro contábil</th><th>D/C</th><th class="num">Valor</th><th>Histórico</th></tr></thead><tbody>
       ${res.semPar.map(l => `<tr class="conc-tr-falta"><td>${concEsc(l.conta)}</td><td>${concDataBR(l.data)}</td><td><b>${concEsc(l.lanc)}</b></td><td>${concEsc(l.reg)}</td>
@@ -4322,6 +4341,10 @@ function csExportar() {
   res.contas.forEach(r => resumo.push([r.conta, r.qtdDeb, r.qtdCred, v(r.somaDeb), v(r.somaCred), r.semParDeb, r.semParCred,
     v(r.somaSemParDeb), v(r.somaSemParCred), v(r.totalDeb), v(r.totalCred), v(r.saldoAnterior)]));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(resumo), 'Resumo');
+
+  const sa = [['Conta', 'Saldo anterior', 'Débitos sem crédito anterior', 'Σ débitos sem crédito anterior', 'Diferença']];
+  res.contas.forEach(r => sa.push([r.conta, v(r.saldoAnterior), r.semParDeb, v(r.somaSemParDeb), v(r.somaSemParDeb - (r.saldoAnterior || 0))]));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sa), 'Saldo anterior');
 
   const sp = [['Conta', 'Data', 'Nº do lançamento', 'Registro contábil', 'D/C', 'Valor', 'Histórico']];
   res.semPar.forEach(l => sp.push([l.conta, concDataBR(l.data), l.lanc, l.reg, l.tipo === 'D' ? 'Débito' : 'Crédito', v(l.valor), l.hist]));
