@@ -14,6 +14,7 @@ Este repositorio roda 100% no navegador. As entradas HTML ficam na raiz do proje
 - `conciliacao-pagamentos.html` - entrada standalone de Conciliação de Pagamentos
 - `pix-copia-e-cola.html` - entrada standalone de Pix Copia e Cola → Excel
 - `conciliacao-debito-credito.html` - entrada standalone de Conciliação Débito × Crédito
+- `conciliacao-cosirf.html` - entrada standalone de Impostos Federais (COSIRF)
 - `vendor/js/xlsx.full.min.js`
 - `vendor/js/jszip.min.js`
 - `vendor/js/pdf.min.js`
@@ -31,6 +32,7 @@ Este repositorio roda 100% no navegador. As entradas HTML ficam na raiz do proje
 | Conciliação de Pagamentos | Razão da conta bancária (`.csv`) + planilha de fluxo de caixa (`.xlsx`) | Pendências na tela + XLSX com o resultado |
 | Pix Copia e Cola -> XLSX | Um ou mais PDFs de solicitação de pagamento (PagTesouro) | Planilha única com nº de referência, valor e código Pix de cada PDF |
 | Conciliação Débito × Crédito | Razão (`.csv`) | Lançamentos sem par na tela + XLSX com pares e pendências |
+| Impostos Federais (COSIRF) | Razões (`.csv`) das 5 contas COSIRF | Lançamentos sem par por conta na tela + XLSX único |
 | EFD-Reinf -> Receita (`reinf-sender/`, Python) | ZIP gerado pelo EFD-Reinf | Lotes assinados enviados, protocolos e recibos |
 
 ## Conciliação de Pagamentos
@@ -117,3 +119,14 @@ Nao e necessario distribuir pasta `apps/`.
 ## Manual EFD-Reinf
 
 - Consulte o manual completo em `MANUAL_EFD_REINF.md`.
+## Impostos Federais (COSIRF)
+
+Recebe os razões (`.csv`, mesmo formato da Conciliação Débito × Crédito) das 5 contas de retenções federais, um arquivo por conta:
+
+- COSIRF - IRRF A RECOLHER
+- COSIRF - CSLL A RECOLHER
+- COSIRF - COFINS A RECOLHER
+- COSIRF - PIS A RECOLHER
+- COSIRF - IRRF/COFINS/CSLL/PIS A RECOLHER (agregado)
+
+Em cada conta, separadamente, casa cada débito com um, e só um, crédito de mesmo valor, em ordem cronológica (mesma regra da Conciliação Débito × Crédito). Mostra um resumo das 5 contas (quantidades, somas, conferência com a linha "Totais" e saldo anterior) e a lista única dos lançamentos sem par, com a conta de cada um. O XLSX tem as abas Resumo, Sem par e Pares. Pode rodar com menos de 5 arquivos; a mesma conta em dois arquivos dá erro.
