@@ -5020,25 +5020,40 @@ function prLeituraAjuste(res, a) {
   return 'Ajuste de outra natureza (não ligado a recolhimento trocado nem a retenção identificada).';
 }
 
-// O que precisa ser lançado: uma linha por lançamento de origem.
+// Nome curto da conta: "ISS (.002)", "COSIRF agregado (.003)", "COSIRF IRRF (.005)".
+function prContaCurta(rotulo) {
+  const partes = String(rotulo).split(' · ');
+  const num = partes.length > 1 ? partes[0].trim() : '';
+  let nome = partes[partes.length - 1].replace(/\s+A RECOLHER\s*$/i, '').trim();
+  if (/^COSIRF\b/i.test(nome)) nome = prTributos(nome).length > 1 ? 'COSIRF agregado' : 'COSIRF ' + nome.replace(/^COSIRF\s*-\s*/i, '');
+  const fim = num.match(/\.\d+$/);
+  return fim ? `${nome} (${fim[0]})` : nome;
+}
+
+// Reclassificações a fazer: um caso por linha, com o que está errado e a
+// correção a lançar ao lado. Recolhimento na conta errada = um lançamento;
+// par (retenção e recolhimento) na conta errada = dois lançamentos no mesmo caso.
 function prReclassAFazer(res) {
-  const R = id => prRotulo(res, id);
-  const N = rot => String(rot).split(' · ').pop(); // só a descrição, para o motivo
+  const C = rot => prContaCurta(rot), R = id => C(prRotulo(res, id));
   const out = [];
   res.pendencias.forEach(p => {
     if (!p.exatos) {
-      out.push({ deb: R(p.para), cred: R(p.de), valor: p.valor, lanc: '', data: '', credor: '', imposto: '',
-        motivo: `Recolhimentos de ${R(p.para)} que estão em ${R(p.de)}. Candidatos (a soma não bate exatamente): ${p.itens.map(l => l.lanc).join(', ')}.` });
+      out.push({ lanc: p.itens.map(l => l.lanc).join(', '), data: '', credor: '', imposto: '', valor: p.valor,
+        erro: `Recolhimentos de ${R(p.para)} que estão em ${R(p.de)} (a soma dos candidatos não bate exatamente com ${concFmt(p.valor)}).`,
+        correcoes: [{ deb: R(p.para), cred: R(p.de), valor: p.valor }] });
       return;
     }
-    p.itens.forEach(l => out.push({ deb: R(p.para), cred: R(p.de), valor: l.valorRazao, lanc: l.lanc, data: l.dataPag, credor: l.credor, imposto: l.imposto,
-      motivo: `Recolhimento de ${l.imposto} pago pela ${N(l.conta)}${l.contaId !== p.de ? ` e levado à ${N(R(p.de))} por ajuste` : ''}.` }));
+    p.itens.forEach(l => out.push({ lanc: l.lanc, data: l.dataPag, credor: l.credor, imposto: l.imposto, valor: l.valorRazao,
+      erro: `Recolhimento de ${l.imposto} está em ${R(p.de)}` + (l.contaId !== p.de ? `, pago pela ${C(l.conta)} e levado por ajuste` : '') + `; o certo é ${R(p.para)}.`,
+      correcoes: [{ deb: R(p.para), cred: R(p.de), valor: l.valorRazao }] }));
   });
   res.linhas.filter(l => l.sit === 'parTrocado').forEach(l => {
-    const motivo = `retenção e recolhimento de ${l.imposto} lançados na ${N(l.conta)} (o saldo das contas não muda).`;
-    if (l.credito) out.push({ deb: l.conta, cred: l.contaCerta, valor: l.valorRazao, lanc: l.credito.lanc, data: l.credito.data, credor: l.credor, imposto: l.imposto, motivo: 'Retenção do par: ' + motivo });
-    out.push({ deb: l.contaCerta, cred: l.conta, valor: l.valorRazao, lanc: l.lanc, data: l.dataPag, credor: l.credor, imposto: l.imposto, motivo: 'Recolhimento do par: ' + motivo });
+    const errada = C(l.conta), certa = C(l.contaCerta);
+    out.push({ lanc: l.lanc + (l.credito ? ` (recolhimento) e ${l.credito.lanc} (retenção)` : ''), data: l.dataPag, credor: l.credor, imposto: l.imposto, valor: l.valorRazao,
+      erro: `Retenção e recolhimento de ${l.imposto} estão em ${errada}; o certo é ${certa}.`,
+      correcoes: [...(l.credito ? [{ rotulo: 'Retenção', deb: errada, cred: certa, valor: l.valorRazao }] : []), { rotulo: 'Recolhimento', deb: certa, cred: errada, valor: l.valorRazao }] });
   });
+  out.forEach(x => { x.correcao = x.correcoes.map(c => `${c.rotulo ? c.rotulo + ': ' : ''}D ${c.deb} / C ${c.cred}, ${concFmt(c.valor)}`).join('\n'); });
   return out;
 }
 
@@ -5077,10 +5092,10 @@ function prExportar() {
     XLSX.utils.book_append_sheet(wb, ws, nome);
   };
   const rec = prReclassAFazer(res);
-  ap([['Nº', 'Conta a debitar', 'Conta a creditar', 'Valor', 'Lançamento de origem', 'Data', 'Credor', 'Imposto', 'Motivo'],
-    ...rec.map((x, i) => [i + 1, x.deb, x.cred, v(x.valor), x.lanc, D(x.data), x.credor, x.imposto, x.motivo]),
-    rec.length ? ['', '', 'Total', v(rec.reduce((s, x) => s + x.valor, 0))] : ['', 'Nenhuma reclassificação a fazer.']],
-    'Reclassificações a fazer', [4, 45, 45, 12, 14, 11, 35, 28, 70]);
+  ap([['Nº', 'Lançamento', 'Data', 'Credor', 'Imposto', 'Valor', 'O que está errado', 'Correção a lançar'],
+    ...rec.map((x, i) => [i + 1, x.lanc, D(x.data), x.credor, x.imposto, v(x.valor), x.erro, x.correcao]),
+    rec.length ? ['', '', '', '', 'Total', v(rec.reduce((s, x) => s + x.valor, 0))] : ['', 'Nenhuma reclassificação a fazer.']],
+    'Reclassificações a fazer', [4, 22, 11, 32, 26, 12, 60, 60]);
   ap([['Conta', 'Saldo anterior', 'Σ débitos do saldo anterior', 'Saldo anterior não recolhido', 'Σ débitos sem crédito', 'Saldo a recolher', 'Situação após as reclassificações'],
     ...res.corrigidas.map(c => [c.rotulo, v(c.saldoAnterior), v(c.somaSaldoAnt), v(c.saldoNaoRecolhido), v(c.somaForaSaldo), v(c.abertos.reduce((s, l) => s + l.valor, 0)), prSituacaoConta(c)])],
     'Situação das contas', [55, 14, 16, 16, 16, 14, 45]);
@@ -5101,14 +5116,15 @@ function prRender(res) {
   const fecham = res.corrigidas.filter(c => c.fecha).length;
   let html = `<div class="card"><h2>Reclassificações a fazer (${rec.length})</h2>
     <div class="conc-kpis">
-      <div class="${rec.length ? 'conc-k-falta' : 'conc-k-ok'}"><span>${rec.length}</span>lançamentos a fazer</div>
+      <div class="${rec.length ? 'conc-k-falta' : 'conc-k-ok'}"><span>${rec.length}</span>casos a corrigir</div>
       <div><span>${concFmt(rec.reduce((s, x) => s + x.valor, 0))}</span>total a reclassificar</div>
       <div class="${fecham === res.corrigidas.length ? 'conc-k-ok' : 'conc-k-falta'}"><span>${fecham}/${res.corrigidas.length}</span>contas fecham depois</div>
       <div class="${pend.length ? 'conc-k-falta' : 'conc-k-ok'}"><span>${pend.length}</span>pendências</div>
     </div>
-    ${rec.length ? `<div style="overflow-x:auto"><table class="conc-table"><thead><tr><th class="num">Nº</th><th>Conta a debitar</th><th>Conta a creditar</th><th class="num">Valor</th><th>Lançamento de origem</th><th>Data</th><th>Credor</th><th>Motivo</th></tr></thead><tbody>
-      ${rec.map((x, i) => `<tr><td class="num">${i + 1}</td><td>${concEsc(x.deb)}</td><td>${concEsc(x.cred)}</td><td class="num"><b>${concFmt(x.valor)}</b></td><td>${concEsc(x.lanc)}</td><td>${fmtD(x.data)}</td>
-        <td class="conc-hist">${concEsc(x.credor)}</td><td class="conc-hist">${concEsc(x.motivo)}</td></tr>`).join('')}
+    ${rec.length ? `<div style="overflow-x:auto"><table class="conc-table"><thead><tr><th class="num">Nº</th><th>O que está errado</th><th>Correção a lançar</th></tr></thead><tbody>
+      ${rec.map((x, i) => `<tr><td class="num">${i + 1}</td>
+        <td class="conc-hist">Lançamento <b>${concEsc(x.lanc)}</b>${x.data ? ', ' + fmtD(x.data) : ''}${x.credor ? ', ' + concEsc(x.credor) : ''}, <b>${concFmt(x.valor)}</b>: ${concEsc(x.erro)}</td>
+        <td style="white-space:nowrap">${x.correcoes.map(c => `${c.rotulo ? `<span class="conc-sub">${c.rotulo}:</span> ` : ''}D ${concEsc(c.deb)} / C ${concEsc(c.cred)}, <b>${concFmt(c.valor)}</b>`).join('<br>')}</td></tr>`).join('')}
     </tbody></table></div>` : '<p class="conc-sub">Nenhuma: todo recolhimento e toda retenção estão na conta certa (ou já foram ajustados).</p>'}
   </div>`;
   html += `<div class="card"><h3>Situação das contas após as reclassificações</h3><div style="overflow-x:auto">
@@ -5198,7 +5214,7 @@ async function runPagRazao() {
     prUltimoResultado = res;
     prRender(res);
     const nRec = prReclassAFazer(res).length, nPend = prPendenciasLista(res).length, nFecha = res.corrigidas.filter(c => c.fecha).length;
-    setStatus('pr', nRec || nPend ? 'info' : 'ok', `${res.itens} itens de imposto × ${res.debitos} débitos em ${contas.length} conta(s): ${nRec} reclassificação(ões) a fazer, ${nFecha} de ${res.corrigidas.length} contas fecham depois, ${nPend} pendência(s).`);
+    setStatus('pr', nRec || nPend ? 'info' : 'ok', `${res.itens} itens de imposto × ${res.debitos} débitos em ${contas.length} conta(s): ${nRec} caso(s) a corrigir, ${nFecha} de ${res.corrigidas.length} contas fecham depois, ${nPend} pendência(s).`);
     if (typeof XLSX !== 'undefined') {
       document.getElementById('pr-download').innerHTML = '<a href="#" class="download-link" onclick="prExportar(); return false;">⬇ Baixar resultado (.xlsx)</a>';
     }

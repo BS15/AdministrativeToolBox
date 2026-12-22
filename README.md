@@ -96,7 +96,7 @@ Algoritmo determinístico, chave = **nº do lançamento**:
 
 Tela e XLSX `Conciliacao_Pagamentos_x_Razao_<exercício>.xlsx` enxutos, com três partes:
 
-- **Reclassificações a fazer**: uma linha por lançamento de origem, com conta a debitar, conta a creditar, valor, data, credor, imposto e motivo. Entram os recolhimentos ainda na conta errada e, para cada par na conta errada, a retenção e o recolhimento.
+- **Reclassificações a fazer**: um caso por linha, com o que está errado à esquerda (lançamento, data, credor, valor e conta onde está) e a correção a lançar à direita (D conta / C conta, valor). Um recolhimento ainda na conta errada é uma correção. Um par na conta errada é um caso só, com duas correções: a da retenção e a do recolhimento. Contas com nome curto, ex.: "COSIRF agregado (.003)".
 - **Situação das contas**: cada conta depois das reclassificações (saldo anterior, saldo não recolhido, débitos sem crédito, saldo a recolher, fecha ou não).
 - **Pendências** (só se houver): o que reclassificação não resolve (pagamento sem débito, valor diferente, débito sem pagamento, guia com soma diferente, rodapé diferente, conta que não fecha).
 
